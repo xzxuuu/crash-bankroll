@@ -12,3 +12,5 @@ target/
 **/target/
 **/keypairs/
 **/*.key
+.chain-work/
+*.local.mjs

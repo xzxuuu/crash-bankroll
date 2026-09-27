@@ -104,8 +104,19 @@ const confirmByStatus = async (connection, signature, blockhash) => {
         return status;
       }
       const logs = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-      const programLogs = logs?.meta?.logMessages?.filter((line) => line.startsWith("Program ")) ?? [];
-      throw new Error(`void transaction failed: ${JSON.stringify(status.err)}${programLogs.length > 0 ? `\n${programLogs.join("\n")}` : ""}`);
+      const programLogs = logs?.meta?.logMessages ?? [];
+      // the custom error code the chain returns does not always match the code in
+      // the idl, so the program's own log line is the reliable signal
+      if (programLogs.some((line) => line.includes("VoidGracePeriodActive"))) {
+        throw new Error("the void grace period has not elapsed yet");
+      }
+      if (programLogs.some((line) => line.includes("VoidHasWagers"))) {
+        throw new Error("the round holds wagers and cannot be voided");
+      }
+      const named = programLogs.find((line) => line.includes("Error Message:"));
+      throw new Error(
+        `void transaction failed: ${named ?? JSON.stringify(status.err)}`
+      );
     }
     if (Date.now() > deadline) {
       throw new Error(`timed out confirming ${signature}; check the signature before retrying, the transaction may still land`);
