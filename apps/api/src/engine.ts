@@ -85,12 +85,15 @@ interface AutoCashoutTarget {
 const AUTO_CASHOUT_RETRY_BASE_MS = 250;
 const PRE_CRASH_CASHOUT_ATTEMPTS = 3;
 
+const UNPAID_AUTOCASHOUT_HISTORY = 500;
+
 type UnpaidAutoCashout = {
   readonly roundId: number;
   readonly player: string;
   readonly betId: string;
   readonly target: AutoCashoutTarget;
   writtenOff: boolean;
+  lastError?: string;
 };
 const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
@@ -129,6 +132,7 @@ export class CrashEngine {
   // impossible on chain, so they are tracked until they are paid or written off
   // and are surfaced in the operational status rather than only in a log line.
   private readonly unpaidAutoCashouts = new Map<string, UnpaidAutoCashout>();
+  private readonly lastAutoCashoutError = new Map<string, string>();
   private crashDrainScheduled = false;
   private betPollHandle: TimerHandle | undefined;
   private readonly autoCashoutAttempted = new Set<string>();
@@ -450,11 +454,7 @@ export class CrashEngine {
       problems.push("due_cashouts_pending");
     }
     if (this.unpaidAutoCashouts.size > 0) {
-      problems.push(
-        [...this.unpaidAutoCashouts.values()].some((entry) => entry.writtenOff)
-          ? "unpaid_cashouts_written_off"
-          : "unpaid_cashouts"
-      );
+      problems.push("unpaid_cashouts");
     }
     return {
       phase: this.phase,
@@ -463,12 +463,14 @@ export class CrashEngine {
       chain,
       bankroll: state.bankroll,
       vaultBalanceLamports: state.vaultBalanceLamports,
-      dueCashouts: this.pendingDueCashouts() + this.unpaidAutoCashouts.size,
+      dueCashouts: this.pendingDueCashouts() + this.pendingUnpaidAutoCashoutCount(),
+      writtenOffCashouts: this.writtenOffAutoCashoutCount(),
       unpaidCashouts: [...this.unpaidAutoCashouts.values()].map((entry) => ({
         roundId: entry.roundId,
         player: entry.player,
         betId: entry.betId,
-        writtenOff: entry.writtenOff
+        writtenOff: entry.writtenOff,
+        ...(entry.lastError === undefined ? {} : { lastError: entry.lastError })
       })),
       queuedWithdrawals: state.bankroll.queuedWithdrawals,
       unbondingSeconds: state.bankroll.unbondingSeconds ?? null,
@@ -476,6 +478,39 @@ export class CrashEngine {
       serverTime: this.serverTime(),
       problems
     };
+  }
+
+  private pendingUnpaidAutoCashoutCount(): number {
+    let pending = 0;
+    for (const entry of this.unpaidAutoCashouts.values()) {
+      if (!entry.writtenOff) {
+        pending += 1;
+      }
+    }
+    return pending;
+  }
+
+  private writtenOffAutoCashoutCount(): number {
+    let writtenOff = 0;
+    for (const entry of this.unpaidAutoCashouts.values()) {
+      if (entry.writtenOff) {
+        writtenOff += 1;
+      }
+    }
+    return writtenOff;
+  }
+
+  // written off entries exist for reporting only, so the map is bounded and drops
+  // the oldest ones rather than growing for the lifetime of the process
+  private recordUnpaidAutoCashout(entry: UnpaidAutoCashout): void {
+    this.unpaidAutoCashouts.set(entry.betId, entry);
+    while (this.unpaidAutoCashouts.size > UNPAID_AUTOCASHOUT_HISTORY) {
+      const oldest = this.unpaidAutoCashouts.keys().next();
+      if (oldest.done === true) {
+        break;
+      }
+      this.unpaidAutoCashouts.delete(oldest.value);
+    }
   }
 
   private pendingDueCashouts(): number {
@@ -949,18 +984,24 @@ export class CrashEngine {
           ? undefined
           : [...queue.values()].find((candidate) => candidate.bet.id === betId);
         if (target !== undefined) {
-          this.unpaidAutoCashouts.set(betId, {
+          this.recordUnpaidAutoCashout({
             roundId,
             player: target.bet.player,
             betId,
             target,
-            writtenOff: false
+            writtenOff: false,
+            ...(this.lastAutoCashoutError.get(betId) === undefined
+              ? {}
+              : { lastError: this.lastAutoCashoutError.get(betId) })
           });
         }
       }
+      // finalize_round pays nothing back to players, and the program only accepts a
+      // cashout while the round is active, so a target that is still unpaid once the
+      // round crashes is money the player will never receive. Keep it visible.
       this.logger.error(
         { roundId, betIds: [...unpaid] },
-        "Auto cashouts were still unpaid when the round crashed; they will be retried before settlement"
+        "auto cashouts were unpaid at the crash; the round can no longer pay them out"
       );
     }
   }
@@ -975,6 +1016,18 @@ export class CrashEngine {
       }
       if (target.bet.cashedOutMultiplier !== undefined) {
         return true;
+      }
+      if (attempt > 1) {
+        const payout = payoutLamports(target.bet.amount, target.autoCashout);
+        const adopted = await this.reconcileSettlement(
+          target.bet.roundId,
+          target.bet,
+          target.autoCashout,
+          payout
+        );
+        if (adopted !== undefined) {
+          return true;
+        }
       }
       try {
         const confirmation = await this.gateway.settleCashout({
@@ -1004,12 +1057,12 @@ export class CrashEngine {
         if (reconciled !== undefined) {
           return true;
         }
-        if (attempt === PRE_CRASH_CASHOUT_ATTEMPTS) {
-          this.logger.error(
-            { error: safeError(error), betId: target.bet.id },
-            "Pre-crash auto cashout failed"
-          );
-        }
+        const reason = safeError(error).message;
+        this.lastAutoCashoutError.set(target.bet.id, reason);
+        this.logger.error(
+          { error: safeError(error), betId: target.bet.id, attempt },
+          "Pre-crash auto cashout attempt failed"
+        );
       }
     }
     return false;
@@ -1073,49 +1126,6 @@ export class CrashEngine {
     await this.enqueueStateOperation(() => this.finalizeSettledRound(roundId));
   }
 
-  private async retryUnpaidAutoCashouts(roundId: number): Promise<void> {
-    const round = this.round;
-    const crashMultiplier = round?.crashMultiplier ?? 100;
-    const queued = [...(this.autoCashoutQueues.get(roundId)?.values() ?? [])].filter(
-      (target) =>
-        target.autoCashout <= crashMultiplier && target.bet.cashedOutMultiplier === undefined
-    );
-    const candidates = new Map<string, UnpaidAutoCashout>();
-    for (const entry of this.unpaidAutoCashouts.values()) {
-      if (entry.roundId === roundId) {
-        candidates.set(entry.betId, entry);
-      }
-    }
-    for (const target of queued) {
-      if (!candidates.has(target.bet.id)) {
-        candidates.set(target.bet.id, {
-          roundId,
-          player: target.bet.player,
-          betId: target.bet.id,
-          target,
-          writtenOff: false
-        });
-      }
-    }
-    for (const entry of candidates.values()) {
-      const settled = await this.settleDueAutoCashoutBeforeCrash(
-        entry.target,
-        this.clock.now() + this.config.PRE_CRASH_CASHOUT_DEADLINE_MS
-      );
-      if (settled) {
-        this.unpaidAutoCashouts.delete(entry.betId);
-        this.removeAutoCashout(roundId, entry.player);
-        continue;
-      }
-      this.unpaidAutoCashouts.set(entry.betId, entry);
-      entry.writtenOff = true;
-      this.logger.error(
-        { roundId, betId: entry.betId, player: entry.player },
-        "auto cashout is unpaid and the round is about to be finalized, which forecloses the payout"
-      );
-    }
-  }
-
   private async finalizeSettledRound(roundId: number): Promise<void> {
     const round = this.round;
     if (
@@ -1130,7 +1140,15 @@ export class CrashEngine {
     if (this.outcomeDigest === undefined) {
       throw new Error("Round outcome digest is missing");
     }
-    await this.retryUnpaidAutoCashouts(roundId);
+    for (const entry of this.unpaidAutoCashouts.values()) {
+      if (entry.roundId === roundId) {
+        entry.writtenOff = true;
+        this.logger.error(
+          { roundId, betId: entry.betId, player: entry.player, reason: entry.lastError },
+          "auto cashout is unpaid and the round is being finalized, which forecloses the payout"
+        );
+      }
+    }
     const serverSeed = this.serverSeed;
     const outcomeDigest = this.outcomeDigest;
     await this.reconcileChainRound(
@@ -1579,6 +1597,19 @@ export class CrashEngine {
       if (chainElapsedMs <= 0) {
         continue;
       }
+      // before spending a retry, check whether an earlier attempt already landed
+      if (this.autoCashoutAttempts.get(key) !== undefined) {
+        const adopted = await this.reconcileSettlement(
+          target.bet.roundId,
+          target.bet,
+          target.autoCashout,
+          payoutLamports(target.bet.amount, target.autoCashout)
+        );
+        if (adopted !== undefined) {
+          queue.delete(target.bet.id);
+          continue;
+        }
+      }
       this.autoCashoutAttempted.add(key);
       this.settlementInFlight.add(key);
       const task = this.trackSettlementTask(
@@ -1670,6 +1701,23 @@ export class CrashEngine {
       state.payout === undefined ||
       state.payout !== payout
     ) {
+      // silently returning here is how a paid-out bet ends up reported as unpaid
+      this.logger.debug(
+        {
+          roundId,
+          betId: bet.id,
+          expectedPayout: payout.toString(),
+          chainState: state === undefined
+            ? "absent"
+            : {
+                claimed: state.claimed,
+                betIdMatches: state.betId === bet.id,
+                amountMatches: state.amount === bet.amount,
+                payout: state.payout?.toString() ?? "null"
+              }
+        },
+        "settlement reconciliation found no matching chain payout"
+      );
       return undefined;
     }
     try {

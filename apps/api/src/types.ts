@@ -308,11 +308,13 @@ export interface OperationalStatus {
   readonly bankroll: BankrollState;
   readonly vaultBalanceLamports: bigint;
   readonly dueCashouts: number;
+  readonly writtenOffCashouts: number;
   readonly unpaidCashouts: readonly {
     readonly roundId: number;
     readonly player: string;
     readonly betId: string;
     readonly writtenOff: boolean;
+    readonly lastError?: string;
   }[];
   readonly queuedWithdrawals: bigint;
   readonly unbondingSeconds: number | null;

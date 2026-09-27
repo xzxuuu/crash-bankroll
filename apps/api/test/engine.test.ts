@@ -816,7 +816,7 @@ describe("crash engine", () => {
     }
   });
 
-  it("keeps a genuinely unpaid cashout visible after the crash", async () => {
+  it("keeps an unpaid auto cashout visible because settlement will not pay it", async () => {
     class RejectingCashoutGateway extends MockGateway {
       public override async settleCashout(): Promise<never> {
         throw new Error("chain rejected the cashout");
@@ -870,22 +870,22 @@ describe("crash engine", () => {
       await flush();
       expect(engine.currentRoundState?.status).toBe("crashed");
 
-      // the drain could not pay it, so it is tracked and reported rather than lost
-      const pending = await engine.getOperationalStatus();
-      expect(pending.unpaidCashouts).toHaveLength(1);
-      expect(pending.unpaidCashouts[0]).toMatchObject({ roundId: 0, betId: bet, writtenOff: false });
-      expect(pending.problems).toContain("unpaid_cashouts");
-      expect((await persistence.getBet(bet))?.claimed).toBe(false);
+      for (let retry = 0; retry < 10; retry += 1) {
+        await scheduler.advance(1_000);
+        await flush();
+        if ((await engine.getOperationalStatus()).unpaidCashouts.length > 0) {
+          break;
+        }
+      }
 
-      // finalizing the round forecloses the payout, so the engine retries first and
-      // then records the loss explicitly instead of letting it disappear
-      await (engine as unknown as {
-        retryUnpaidAutoCashouts(roundId: number): Promise<void>;
-      }).retryUnpaidAutoCashouts(0);
-      const writtenOff = await engine.getOperationalStatus();
-      expect(writtenOff.unpaidCashouts[0]?.writtenOff).toBe(true);
-      expect(writtenOff.problems).toContain("unpaid_cashouts_written_off");
-      expect(writtenOff.dueCashouts).toBe(1);
+      // finalize_round pays nothing back, so an unpaid target is a real loss and has
+      // to be visible rather than folded into the settlement
+      const unpaid = await engine.getOperationalStatus();
+      expect(unpaid.unpaidCashouts).toHaveLength(1);
+      expect(unpaid.unpaidCashouts[0]).toMatchObject({ roundId: 0, betId: bet });
+      expect(unpaid.unpaidCashouts[0]?.lastError).toBeDefined();
+      expect(unpaid.problems).toContain("unpaid_cashouts");
+      expect((await persistence.getBet(bet))?.claimed).toBe(false);
     } finally {
       await engine.close();
     }

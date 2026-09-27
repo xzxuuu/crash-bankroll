@@ -105,6 +105,8 @@ const drain = async (): Promise<void> => {
   await new Promise<void>((resolvePromise) => setImmediate(resolvePromise));
 };
 
+const engineErrors: string[] = [];
+
 const silentLogger = {
   debug: (payload: unknown, message?: string): void => {
     if (process.env.E2E_VERBOSE === "1") {
@@ -122,10 +124,37 @@ const silentLogger = {
     }
   },
   error: (payload: unknown, message?: string): void => {
+    engineErrors.push(`${message ?? ""} ${safeErrorText(payload)}`);
     if (process.env.E2E_VERBOSE === "1") {
       console.log("engine error", message ?? "", payload);
     }
   }
+};
+
+const describeUnknown = (value: unknown): string => {
+  if (value instanceof Error) {
+    return value.message;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "unknown";
+};
+
+const safeErrorText = (payload: unknown): string => {
+  if (typeof payload === "object" && payload !== null) {
+    const record = payload as { error?: unknown; message?: unknown };
+    if (record.error !== undefined) {
+      return `error=${describeUnknown(record.error)}`;
+    }
+    if (record.message !== undefined) {
+      return `message=${describeUnknown(record.message)}`;
+    }
+  }
+  return "";
 };
 
 describeChain("engine against a local validator", () => {
@@ -303,7 +332,10 @@ describeChain("engine against a local validator", () => {
       const operational = await engine.getOperationalStatus();
       expect(operational.queuedWithdrawals).toBe(0n);
       expect(operational.unbondingSeconds).toBeGreaterThan(0);
-      expect(operational.unpaidCashouts).toEqual([]);
+      expect({ unpaid: operational.unpaidCashouts, errors: engineErrors }).toEqual({
+        unpaid: [],
+        errors: []
+      });
       expect(operational.dueCashouts).toBe(0);
       expect(operational.problems).toEqual([]);
 

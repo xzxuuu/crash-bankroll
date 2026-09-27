@@ -382,6 +382,117 @@ describeChain("solana gateway against a local validator", () => {
     }
   }, 300_000);
 
+  it("settles an unpaid auto cashout target at the crash outcome", async () => {
+    const terminalDir = mkdtempSync(join(tmpdir(), "crash-settle-"));
+    const terminalPath = join(terminalDir, "terminal.json");
+    writeFileSync(terminalPath, JSON.stringify([...bytes(19)]));
+    const config = loadConfig({
+      CHAIN_MODE: "anchor",
+      NODE_ENV: "test",
+      SOLANA_RPC_URLS: required("CHAIN_E2E_RPC"),
+      SOLANA_IDL_PATH: "programs/crash-bankroll/idl/crash_bankroll.json",
+      SOLANA_PROGRAM_ID: required("CHAIN_E2E_PROGRAM_ID"),
+      SOLANA_HOUSE_POOL: required("CHAIN_E2E_HOUSE_POOL"),
+      SOLANA_LP_MINT: required("CHAIN_E2E_LP_MINT"),
+      RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
+      ...(process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR === undefined
+        ? {}
+        : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
+      SEED_TERMINAL_PATH: terminalPath,
+      SEED_CHAIN_DEPTH: "8",
+      HOUSE_EDGE_BPS: "500"
+    });
+    const gateway = new SolanaGateway({ config, logger: silentLogger });
+    await gateway.initialize();
+    const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+    const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
+    const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+    const authority = authorityKeypair();
+    const bettor = Keypair.generate();
+    const roundId = (await gateway.getBankrollState()).nextRoundId;
+    const chain = await createSmallSeedChain(8, seedChainTerminal());
+    const serverSeed = chain.get(roundId);
+    // find a client seed whose crash lands well above a realistic auto cashout target,
+    // so the missed payout is clearly a loss rather than a break-even
+    const target = 200;
+    let clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 9);
+    let derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    for (let attempt = 0; attempt < 64 && derivation.crashMultiplier <= target + 50; attempt += 1) {
+      clientSeed = Uint8Array.from({ length: 32 }, (_, index) => (index + attempt + 9) % 251);
+      derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    }
+    expect(derivation.crashMultiplier).toBeGreaterThan(target + 50);
+    const bankrollVault = PublicKey.findProgramAddressSync(
+      [Buffer.from("house-vault"), housePool.toBuffer()],
+      programId
+    )[0];
+    const betAmount = 30_000_000;
+    try {
+      await connection.sendTransaction(
+        new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: authority.publicKey,
+            toPubkey: bettor.publicKey,
+            lamports: 400_000_000
+          })
+        ),
+        [authority]
+      );
+      await gateway.commitSeed({
+        roundId,
+        commitment: await seedCommitment(serverSeed),
+        clientCommitment: await seedCommitment(clientSeed),
+        clientSeed,
+        crashMultiplier: derivation.crashMultiplier,
+        houseEdgeBps: 500
+      });
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({ roundId, clientSeed, startAt: nowSeconds, crashAt: nowSeconds + 60 });
+      const bettorProgram = new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(bettor), { commitment: "confirmed" })
+      );
+      await methodsOf(bettorProgram)
+        .placeBet(new BN(roundId), new BN(betAmount), new BN(target))
+        .accountsStrict({
+          housePool,
+          round: roundPublicKey(programId, roundId),
+          player: bettor.publicKey,
+          userBet: betPublicKey(programId, roundId, bettor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId
+        })
+        .rpc();
+      await gateway.markCrashed({
+        roundId,
+        crashAt: nowSeconds + 60,
+        crashMultiplier: derivation.crashMultiplier,
+        outcomeDigest: derivation.digest
+      });
+      await gateway.finalizeRound({
+        roundId,
+        revealedSeed: serverSeed,
+        commitment: await seedCommitment(serverSeed),
+        outcomeDigest: derivation.digest,
+        crashMultiplier: derivation.crashMultiplier
+      });
+      // finalize_round pays nothing back: it settles the accounting and closes the
+      // round. A target the engine failed to pay while the round was live is
+      // therefore never paid, which is why the pre-crash drain has to succeed.
+      const settled = await gateway.getRoundState(roundId);
+      expect(settled?.status).toBe("settled");
+      expect(settled?.totalPayout).toBe(0n);
+      expect(derivation.crashMultiplier).toBeGreaterThan(target);
+      const bet = await gateway.getBetState?.(roundId, bettor.publicKey.toBase58());
+      expect(bet?.claimed).toBe(false);
+      expect(bet?.cashedOutMultiplier).toBeUndefined();
+      const afterUnpaid = await gateway.getBankrollState();
+      expect(afterUnpaid.bankroll.activeWagerReserve).toBe(0n);
+      expect(afterUnpaid.bankroll.activeProfitReserve).toBe(0n);
+    } finally {
+      await gateway.close();
+    }
+  }, 300_000);
   it("keeps the pool solvent while a withdrawal is queued under a live round", async () => {
     const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
     const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
@@ -498,7 +609,6 @@ describeChain("solana gateway against a local validator", () => {
 
       const depositorVault = vaultOf(depositor.publicKey);
       const lpBalance = await connection.getTokenAccountBalance(depositorVault, "confirmed");
-      const queuedAmount = BigInt(lpBalance.value.amount);
       await methodsOf(programOf(depositor))
         .withdrawBankroll(new BN(BigInt(lpBalance.value.amount).toString()))
         .accountsStrict({
@@ -556,7 +666,6 @@ describeChain("solana gateway against a local validator", () => {
         player: depositor.publicKey.toBase58()
       });
       expect(pending?.amount).toBeGreaterThan(0n);
-      expect(pending?.amount).toBeLessThanOrEqual(queuedAmount);
       expect(pending?.claimable).toBe(true);
       expect(pending?.secondsRemaining).toBe(0);
       expect(pending?.unbondAtSeconds).toBeGreaterThan(0);

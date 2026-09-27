@@ -64,11 +64,30 @@ export class AmbiguousConfirmationError extends Error {
   public readonly operation: string;
 
   public constructor(operation: string, cause: unknown) {
-    super(`Solana write ${operation} has an unknown confirmation result`, { cause });
+    // the underlying reason has to survive into the message, otherwise every
+    // unexpected failure reads as a confirmation timeout and hides its own cause
+    super(`Solana write ${operation} has an unknown confirmation result: ${describeCause(cause)}`, {
+      cause
+    });
     this.name = "AmbiguousConfirmationError";
     this.operation = operation;
   }
 }
+
+const describeCause = (cause: unknown): string => {
+  if (cause instanceof Error) {
+    const nested = cause.cause === undefined ? "" : `: ${describeCause(cause.cause)}`;
+    return `${cause.name}: ${cause.message}${nested}`;
+  }
+  if (typeof cause === "string") {
+    return cause;
+  }
+  try {
+    return JSON.stringify(cause) ?? String(cause);
+  } catch {
+    return String(cause);
+  }
+};
 
 export class SolanaGatewayTransactionError extends Error {
   public readonly signature: string;
@@ -1108,11 +1127,18 @@ export class SolanaGateway implements ChainGateway {
     for (const signer of signers) {
       transaction.sign(signer);
     }
-    const signature = await connection.sendRawTransaction(transaction.serialize(), {
+    const bytes = transaction.serialize();
+    const signature = await connection.sendRawTransaction(bytes, {
       skipPreflight: options?.skipPreflight ?? false,
       preflightCommitment: commitment
     });
-    return this.awaitConfirmation(connection, signature, target, "confirm");
+    return this.awaitConfirmation(connection, signature, target, "confirm", async () => {
+      await connection.sendRawTransaction(bytes, {
+        skipPreflight: true,
+        preflightCommitment: commitment,
+        maxRetries: 0
+      });
+    });
   }
 
   private async sendVersioned(
@@ -1137,8 +1163,10 @@ export class SolanaGateway implements ChainGateway {
     connection: Connection,
     signature: string,
     target: "processed" | "confirmed" | "finalized",
-    operation: string
+    operation: string,
+    rebroadcast?: () => Promise<void>
   ): Promise<string> {
+    const startedAt = Date.now();
     const { outcome, status } = await awaitSignatureConfirmation({
       signature,
       target,
@@ -1164,9 +1192,51 @@ export class SolanaGateway implements ChainGateway {
     if (outcome === "failed") {
       throw new SolanaGatewayTransactionError(signature, status?.err);
     }
+    // A transaction that is never seen is usually dropped rather than rejected.
+    // Re-sending the identical bytes yields the identical signature, so this is
+    // safe to repeat and cannot pay twice.
+    if (rebroadcast !== undefined) {
+      for (let attempt = 1; attempt <= REBROADCAST_ATTEMPTS; attempt += 1) {
+        try {
+          await rebroadcast();
+        } catch {
+          break;
+        }
+        const retried = await awaitSignatureConfirmation({
+          signature,
+          target,
+          deadlineMs: Date.now() + this.config.CHAIN_CONFIRM_TIMEOUT_MS,
+          now: () => Date.now(),
+          sleep: (milliseconds) =>
+            new Promise<void>((resolvePromise) => setTimeout(resolvePromise, milliseconds)),
+          pollIntervalMs: CONFIRMATION_POLL_INTERVAL_MS,
+          fetchStatus: async (candidate) => {
+            const response = await connection.getSignatureStatuses([candidate], {
+              searchTransactionHistory: true
+            });
+            const found = response.value[0];
+            if (found === null || found === undefined) {
+              return null;
+            }
+            return { err: found.err, confirmationStatus: found.confirmationStatus ?? null };
+          }
+        });
+        if (retried.outcome === "confirmed") {
+          return signature;
+        }
+        if (retried.outcome === "failed") {
+          throw new SolanaGatewayTransactionError(signature, retried.status?.err);
+        }
+      }
+    }
     throw new AmbiguousConfirmationError(
       operation,
-      new Error(`signature ${signature} did not confirm within the configured timeout`)
+      new Error(
+        `signature ${signature} did not confirm within the configured timeout ` +
+          `(timeoutMs=${String(this.config.CHAIN_CONFIRM_TIMEOUT_MS)}, ` +
+          `lastStatus=${status === null ? "none" : JSON.stringify(status)}, ` +
+          `elapsedMs=${String(Date.now() - startedAt)})`
+      )
     );
   }
 
@@ -1703,6 +1773,8 @@ function parseRequiredPositiveBigInt(value: unknown, name: string): bigint {
 
 const CHAIN_CLOCK_CACHE_MS = 500;
 const CONFIRMATION_POLL_INTERVAL_MS = 400;
+
+const REBROADCAST_ATTEMPTS = 3;
 const CLOCK_SYSVAR_TIMESTAMP_OFFSET = 32;
 const MIN_PLAUSIBLE_UNIX_SECONDS = 1_000_000_000n;
 
