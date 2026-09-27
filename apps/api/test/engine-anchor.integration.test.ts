@@ -303,6 +303,7 @@ describeChain("engine against a local validator", () => {
       const operational = await engine.getOperationalStatus();
       expect(operational.queuedWithdrawals).toBe(0n);
       expect(operational.unbondingSeconds).toBeGreaterThan(0);
+      expect(operational.unpaidCashouts).toEqual([]);
       expect(operational.dueCashouts).toBe(0);
       expect(operational.problems).toEqual([]);
 

@@ -84,6 +84,14 @@ interface AutoCashoutTarget {
 
 const AUTO_CASHOUT_RETRY_BASE_MS = 250;
 const PRE_CRASH_CASHOUT_ATTEMPTS = 3;
+
+type UnpaidAutoCashout = {
+  readonly roundId: number;
+  readonly player: string;
+  readonly betId: string;
+  readonly target: AutoCashoutTarget;
+  writtenOff: boolean;
+};
 const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
@@ -117,6 +125,10 @@ export class CrashEngine {
   private readonly autoCashoutTasks = new Set<Promise<void>>();
   private readonly settlementTasks = new Set<Promise<void>>();
   private readonly autoCashoutQueues = new Map<number, Map<string, AutoCashoutTarget>>();
+  // Cashouts the pre-crash drain could not pay. Finalizing the round makes them
+  // impossible on chain, so they are tracked until they are paid or written off
+  // and are surfaced in the operational status rather than only in a log line.
+  private readonly unpaidAutoCashouts = new Map<string, UnpaidAutoCashout>();
   private crashDrainScheduled = false;
   private betPollHandle: TimerHandle | undefined;
   private readonly autoCashoutAttempted = new Set<string>();
@@ -428,8 +440,21 @@ export class CrashEngine {
     if (state.bankroll.activeProfitReserve > state.bankroll.totalSolStaked) {
       problems.push("profit_reserve_exceeds_stake");
     }
-    if (this.pendingDueCashouts() > 0) {
+    // A cashout target that has been reached while the round is still running is
+    // normal: the payout waits for the crash so the outcome cannot be front-run.
+    // Only once the round has crashed is an unpaid cashout a real fault, and
+    // treating the normal case as a problem would keep the service permanently
+    // out of rotation for every round that has a live auto-cashout bet.
+    const settlementDue = this.round?.status === "crashed";
+    if (settlementDue && this.pendingDueCashouts() > 0) {
       problems.push("due_cashouts_pending");
+    }
+    if (this.unpaidAutoCashouts.size > 0) {
+      problems.push(
+        [...this.unpaidAutoCashouts.values()].some((entry) => entry.writtenOff)
+          ? "unpaid_cashouts_written_off"
+          : "unpaid_cashouts"
+      );
     }
     return {
       phase: this.phase,
@@ -438,7 +463,13 @@ export class CrashEngine {
       chain,
       bankroll: state.bankroll,
       vaultBalanceLamports: state.vaultBalanceLamports,
-      dueCashouts: this.pendingDueCashouts(),
+      dueCashouts: this.pendingDueCashouts() + this.unpaidAutoCashouts.size,
+      unpaidCashouts: [...this.unpaidAutoCashouts.values()].map((entry) => ({
+        roundId: entry.roundId,
+        player: entry.player,
+        betId: entry.betId,
+        writtenOff: entry.writtenOff
+      })),
       queuedWithdrawals: state.bankroll.queuedWithdrawals,
       unbondingSeconds: state.bankroll.unbondingSeconds ?? null,
       seedChainDepth: this.seedChain.depth,
@@ -912,9 +943,24 @@ export class CrashEngine {
       }
     }
     if (unpaid.size > 0) {
+      for (const betId of unpaid) {
+        const queue = this.autoCashoutQueues.get(roundId);
+        const target = queue === undefined
+          ? undefined
+          : [...queue.values()].find((candidate) => candidate.bet.id === betId);
+        if (target !== undefined) {
+          this.unpaidAutoCashouts.set(betId, {
+            roundId,
+            player: target.bet.player,
+            betId,
+            target,
+            writtenOff: false
+          });
+        }
+      }
       this.logger.error(
         { roundId, betIds: [...unpaid] },
-        "Auto cashouts were still unpaid when the round crashed and can no longer be claimed"
+        "Auto cashouts were still unpaid when the round crashed; they will be retried before settlement"
       );
     }
   }
@@ -1027,6 +1073,49 @@ export class CrashEngine {
     await this.enqueueStateOperation(() => this.finalizeSettledRound(roundId));
   }
 
+  private async retryUnpaidAutoCashouts(roundId: number): Promise<void> {
+    const round = this.round;
+    const crashMultiplier = round?.crashMultiplier ?? 100;
+    const queued = [...(this.autoCashoutQueues.get(roundId)?.values() ?? [])].filter(
+      (target) =>
+        target.autoCashout <= crashMultiplier && target.bet.cashedOutMultiplier === undefined
+    );
+    const candidates = new Map<string, UnpaidAutoCashout>();
+    for (const entry of this.unpaidAutoCashouts.values()) {
+      if (entry.roundId === roundId) {
+        candidates.set(entry.betId, entry);
+      }
+    }
+    for (const target of queued) {
+      if (!candidates.has(target.bet.id)) {
+        candidates.set(target.bet.id, {
+          roundId,
+          player: target.bet.player,
+          betId: target.bet.id,
+          target,
+          writtenOff: false
+        });
+      }
+    }
+    for (const entry of candidates.values()) {
+      const settled = await this.settleDueAutoCashoutBeforeCrash(
+        entry.target,
+        this.clock.now() + this.config.PRE_CRASH_CASHOUT_DEADLINE_MS
+      );
+      if (settled) {
+        this.unpaidAutoCashouts.delete(entry.betId);
+        this.removeAutoCashout(roundId, entry.player);
+        continue;
+      }
+      this.unpaidAutoCashouts.set(entry.betId, entry);
+      entry.writtenOff = true;
+      this.logger.error(
+        { roundId, betId: entry.betId, player: entry.player },
+        "auto cashout is unpaid and the round is about to be finalized, which forecloses the payout"
+      );
+    }
+  }
+
   private async finalizeSettledRound(roundId: number): Promise<void> {
     const round = this.round;
     if (
@@ -1041,6 +1130,7 @@ export class CrashEngine {
     if (this.outcomeDigest === undefined) {
       throw new Error("Round outcome digest is missing");
     }
+    await this.retryUnpaidAutoCashouts(roundId);
     const serverSeed = this.serverSeed;
     const outcomeDigest = this.outcomeDigest;
     await this.reconcileChainRound(
@@ -1242,9 +1332,22 @@ export class CrashEngine {
     if (round === undefined || round.roundId !== roundId) {
       return;
     }
-    if (round.status === "waiting" || round.status === "countdown" || round.status === "active") {
+    if (
+      round.status === "waiting" ||
+      round.status === "countdown" ||
+      round.status === "active" ||
+      round.status === "crashed"
+    ) {
       await this.backfillRoundEvents(roundId);
-      if (this.phase === "active" || this.phase === "countdown" || this.phase === "running") {
+      // a bet that lands just before the crash is still claimable while the round is
+      // crashed, so the scan has to keep running until the round is finalized
+      if (
+        this.phase === "active" ||
+        this.phase === "countdown" ||
+        this.phase === "running" ||
+        this.phase === "crashed" ||
+        this.phase === "settling"
+      ) {
         this.scheduleBetPoll(roundId);
       }
     }

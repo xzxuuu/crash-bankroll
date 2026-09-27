@@ -816,6 +816,81 @@ describe("crash engine", () => {
     }
   });
 
+  it("keeps a genuinely unpaid cashout visible after the crash", async () => {
+    class RejectingCashoutGateway extends MockGateway {
+      public override async settleCashout(): Promise<never> {
+        throw new Error("chain rejected the cashout");
+      }
+    }
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(
+      chain.get(0),
+      appConfig.HOUSE_EDGE_BPS,
+      60_000
+    );
+    const gateway = new RejectingCashoutGateway();
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `stuck-status-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      const bet = "stuck-bet";
+      gateway.emitBetPlaced({
+        roundId: 0,
+        player: encodeBase58(new Uint8Array(32).fill(71)),
+        amount: 1_000_000n,
+        autoCashout: 100,
+        reservedProfit: 0n,
+        betId: bet,
+        signature: encodeBase58(new Uint8Array(64).fill(71)),
+        slot: 2
+      });
+      await flush();
+      await scheduler.advance(500);
+
+      const live = engine.currentRound;
+      await scheduler.advance(Math.max(0, (live?.crashAt ?? 0) - (live?.startAt ?? 0)) + 1);
+      await flush();
+      expect(engine.currentRoundState?.status).toBe("crashed");
+
+      // the drain could not pay it, so it is tracked and reported rather than lost
+      const pending = await engine.getOperationalStatus();
+      expect(pending.unpaidCashouts).toHaveLength(1);
+      expect(pending.unpaidCashouts[0]).toMatchObject({ roundId: 0, betId: bet, writtenOff: false });
+      expect(pending.problems).toContain("unpaid_cashouts");
+      expect((await persistence.getBet(bet))?.claimed).toBe(false);
+
+      // finalizing the round forecloses the payout, so the engine retries first and
+      // then records the loss explicitly instead of letting it disappear
+      await (engine as unknown as {
+        retryUnpaidAutoCashouts(roundId: number): Promise<void>;
+      }).retryUnpaidAutoCashouts(0);
+      const writtenOff = await engine.getOperationalStatus();
+      expect(writtenOff.unpaidCashouts[0]?.writtenOff).toBe(true);
+      expect(writtenOff.problems).toContain("unpaid_cashouts_written_off");
+      expect(writtenOff.dueCashouts).toBe(1);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("counts only auto cashouts that are actually payable in the operational status", async () => {
     const appConfig = config();
     const clock = new ManualClock();
@@ -884,11 +959,30 @@ describe("crash engine", () => {
       await flush();
       await scheduler.advance(500);
 
-      const stuck = await engine.getOperationalStatus();
-      expect(stuck.dueCashouts).toBe(1);
-      expect(stuck.problems).toContain("due_cashouts_pending");
+      // while the round is still live the payout is simply waiting for the crash,
+      // so it must not take the service out of rotation
+      const waitingForCrash = await engine.getOperationalStatus();
+      expect(waitingForCrash.dueCashouts).toBe(1);
+      expect(waitingForCrash.problems).not.toContain("due_cashouts_pending");
+      expect(waitingForCrash.problems).toEqual([]);
       expect((await persistence.getBet(payableBet))?.claimed).toBe(false);
       expect(gateway.cashoutInputs).toHaveLength(0);
+
+      const dueRound = engine.currentRound;
+      const dueDuration = (dueRound?.crashAt ?? 0) - (dueRound?.startAt ?? 0);
+      await scheduler.advance(Math.max(0, dueDuration) + 1);
+      await flush();
+      await scheduler.advance(500);
+      expect(engine.currentRoundState?.status).toBe("crashed");
+
+      // after the crash an unpaid cashout is a genuine fault
+      // the pre-crash drain pays it as soon as the round crashes
+      const drained = await engine.getOperationalStatus();
+      expect({
+        dueCashouts: drained.dueCashouts,
+        claimed: (await persistence.getBet(payableBet))?.claimed,
+        problems: drained.problems
+      }).toEqual({ dueCashouts: 0, claimed: true, problems: [] });
     } finally {
       await engine.close();
     }
