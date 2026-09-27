@@ -133,13 +133,27 @@ const silentLogger = {
 
 const describeUnknown = (value: unknown): string => {
   if (value instanceof Error) {
-    return value.message;
+    const nested = value.cause === undefined ? "" : ` <- ${describeUnknown(value.cause)}`;
+    return `${value.name}: ${value.message}${nested}`;
   }
   if (typeof value === "string") {
     return value;
   }
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value);
+  }
+  if (typeof value === "object" && value !== null) {
+    const record = value as { message?: unknown; name?: unknown; code?: unknown };
+    if (typeof record.message === "string") {
+      return record.message;
+    }
+    if (typeof record.name === "string") {
+      return record.name;
+    }
+    if (record.code !== undefined) {
+      return `code=${describeUnknown(record.code)}`;
+    }
+    return Object.prototype.toString.call(value);
   }
   return "unknown";
 };
@@ -198,13 +212,56 @@ describeChain("engine against a local validator", () => {
     const startRoundId = Number(process.env.CHAIN_E2E_START_ROUND_ID ?? 0);
     const firstRound = startRoundId;
     const claimRound = startRoundId + 1;
-    const betAmount = 10_000_000;
-    const claimAmount = 5_000_000;
+    // the program caps a single payout at max_payout_ratio_bps of the staked total,
+    // so the bet has to be sized for the pool it runs against
+    const betAmount = Number(process.env.CHAIN_E2E_BET_AMOUNT ?? 10_000_000);
+    const claimAmount = Math.floor(betAmount / 2);
     const playerFunding = Number(process.env.CHAIN_E2E_PLAYER_FUNDING_LAMPORTS ?? 2_000_000_000);
+    const AUTO_CASHOUT_MULTIPLIER = 200;
     const clock = new ManualClock();
     const scheduler = new ManualScheduler(clock);
     const gateway = new SolanaGateway({ config, logger: silentLogger });
     const persistence = new MemoryPersistence();
+
+    // Fail before anything is written on chain: the program caps a single payout at
+    // max_payout_ratio_bps of the staked total, and discovering that only once a round
+    // is started leaves a stranded round behind that needs the void grace to clear.
+    {
+      const readOnly = new Program<Idl>(
+        { ...idl, address: required("CHAIN_E2E_PROGRAM_ID") },
+        new AnchorProvider(
+          new Connection(required("CHAIN_E2E_RPC"), "confirmed"),
+          new Wallet(Keypair.generate()),
+          { commitment: "confirmed" }
+        )
+      );
+      const accounts = readOnly.account as unknown as {
+        housePool: {
+          fetch(address: PublicKey): Promise<{
+            totalSolStaked: bigint | { toString(): string };
+            maxPayoutRatioBps: number | { toString(): string };
+          }>;
+        };
+      };
+      const pool = await accounts.housePool.fetch(
+        new PublicKey(required("CHAIN_E2E_HOUSE_POOL"))
+      );
+      const staked = BigInt(pool.totalSolStaked.toString());
+      const grossCeiling = (staked * BigInt(pool.maxPayoutRatioBps.toString())) / 10_000n;
+      const requiredGross = (BigInt(betAmount) * BigInt(AUTO_CASHOUT_MULTIPLIER)) / 100n;
+      expect({
+        betAmount,
+        requiredGross: requiredGross.toString(),
+        grossCeiling: grossCeiling.toString(),
+        staked: staked.toString()
+      }).toEqual({
+        betAmount: Number(requiredGross) <= Number(grossCeiling) ? betAmount : -1,
+        requiredGross: requiredGross.toString(),
+        grossCeiling: grossCeiling.toString(),
+        staked: staked.toString()
+      });
+    }
+
     const seedChain = await createSmallSeedChain(
       24,
       Uint8Array.from({ length: 32 }, (_, index) => index + 1)

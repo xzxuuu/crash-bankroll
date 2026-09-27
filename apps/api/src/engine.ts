@@ -1029,13 +1029,17 @@ export class CrashEngine {
           return true;
         }
       }
+      const elapsedMs = await this.tickElapsedMs(target.bet.roundId, this.crashElapsedMs);
+      if (curveMultiplier(elapsedMs) < target.autoCashout) {
+        return false;
+      }
       try {
         const confirmation = await this.gateway.settleCashout({
           roundId: target.bet.roundId,
           player: target.bet.player,
           betId: target.bet.id,
           multiplier: target.autoCashout,
-          elapsedMs: await this.tickElapsedMs(target.bet.roundId, this.crashElapsedMs),
+          elapsedMs,
           amount: target.bet.amount,
           payout: payoutLamports(target.bet.amount, target.autoCashout)
         });
@@ -1648,6 +1652,12 @@ export class CrashEngine {
       return;
     }
     const payout = payoutLamports(target.bet.amount, target.autoCashout);
+    // The program requires multiplier <= curve(elapsed) for the elapsed in the proof.
+    // If the elapsed we would send is still too small, the proof is certain to be
+    // rejected, so wait for more chain time instead of spending an attempt on it.
+    if (curveMultiplier(chainElapsedMs) < target.autoCashout) {
+      return;
+    }
     try {
       const confirmation = await this.gateway.settleCashout({
         roundId: target.bet.roundId,

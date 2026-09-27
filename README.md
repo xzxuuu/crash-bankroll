@@ -76,13 +76,18 @@ rather than `signatureSubscribe` so it works against RPCs that do not serve pubs
 - follows the on-chain round cursor and refuses to start against a divergence or an
   unadoptable in-flight round rather than orphaning it;
 - pays auto-cashouts the moment their target is reached, and drains any that remain due
-  before the crash;
-- tracks cashouts it could not pay, retries them before finalizing, and then reports the
-  loss as `unpaid_cashouts_written_off` — finalizing a round forecloses a payout, so it
-  must never happen silently;
+  before the crash. This is the only chance to pay: `finalize_round` pays nothing back to
+  players and the program rejects a cashout once the round is no longer active, so a
+  target that is still unpaid when the round crashes is money the player never receives.
+  A payout whose elapsed time does not yet satisfy the program's multiplier bound is not
+  sent at all, because such a proof is certain to be rejected;
+- tracks cashouts it could not pay and reports them as `unpaid_cashouts`, because
+  finalizing a round forecloses the payout and that must never happen silently;
 - confirms transactions by signature status with a real deadline, because a hosted RPC
   can be slower than any default and a timeout says nothing about whether a transaction
-  landed.
+  landed. A signature that is never seen is re-broadcast with the identical bytes, which
+  cannot pay twice, and any retry checks the chain first so it adopts a payout the
+  previous attempt already made.
 
 `GET /ready` reflects invariants and divergence only. Backlog such as a due cashout
 waiting for the crash is informational; blocking readiness on it would take the service
