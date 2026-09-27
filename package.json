@@ -1,0 +1,29 @@
+{
+  "name": "solana-crash-protocol",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @crash/shared && npm run build --workspace @crash/api && npm run build --workspace @crash/web",
+    "dev:api": "npm --workspace @crash/api run dev",
+    "dev:web": "npm --workspace @crash/web run dev",
+    "idl:sync": "anchor idl build --skip-lint -p crash_bankroll -o programs/crash-bankroll/idl/crash_bankroll.json",
+    "idl:verify": "node scripts/verify-idl.mjs",
+    "lint": "npm run build --workspace @crash/shared && npm run lint --workspace @crash/api && npm run lint --workspace @crash/web && npm run lint --workspace @crash/shared",
+    "test": "npm run build --workspace @crash/shared && npm run test --workspace @crash/api && npm run test --workspace @crash/web && npm run test --workspace @crash/shared",
+    "typecheck": "npm run build --workspace @crash/shared && npm run typecheck --workspace @crash/api && npm run typecheck --workspace @crash/web && npm run typecheck --workspace @crash/shared",
+    "check": "npm run idl:verify && npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "overrides": {
+    "@coral-xyz/anchor": {
+      "toml": "4.2.0"
+    }
+  },
+  "packageManager": "npm@11.17.0"
+}

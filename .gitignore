@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+coverage/
+target/
+.anchor/
+.env
+.env.local
+*.log
+.DS_Store
+target/
+**/target/
+**/keypairs/
+**/*.key

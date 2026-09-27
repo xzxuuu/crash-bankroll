@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "crashMultipliers": [
+    {
+      "name": "all_zero_instant",
+      "digestHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 100
+    },
+    {
+      "name": "digest_0x80",
+      "digestHex": "8000000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 196
+    },
+    {
+      "name": "digest_0x7f",
+      "digestHex": "7f00000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 194
+    },
+    {
+      "name": "midpoint",
+      "digestHex": "8000000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 500,
+      "crashMultiplier": 190
+    },
+    {
+      "name": "instant_boundary_minus_one",
+      "digestHex": "028f5c28f5c28f5b000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 100
+    },
+    {
+      "name": "instant_boundary",
+      "digestHex": "028f5c28f5c28f5c000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 100
+    },
+    {
+      "name": "near_max",
+      "digestHex": "ffffffffffffffff000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 200,
+      "crashMultiplier": 4294967295
+    },
+    {
+      "name": "edge_bps_min",
+      "digestHex": "8000000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 1,
+      "crashMultiplier": 199
+    },
+    {
+      "name": "edge_bps_max",
+      "digestHex": "8000000000000000000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 2000,
+      "crashMultiplier": 160
+    },
+    {
+      "name": "edge_bps_max_near_max",
+      "digestHex": "fffffffffffffffe000000000000000000000000000000000000000000000000",
+      "houseEdgeBps": 2000,
+      "crashMultiplier": 4294967295
+    }
+  ],
+  "payouts": [
+    {
+      "amountLamports": "0",
+      "multiplier": 100,
+      "payout": "0",
+      "profit": "0"
+    },
+    {
+      "amountLamports": "1",
+      "multiplier": 100,
+      "payout": "1",
+      "profit": "0"
+    },
+    {
+      "amountLamports": "101",
+      "multiplier": 196,
+      "payout": "197",
+      "profit": "96"
+    },
+    {
+      "amountLamports": "1000000",
+      "multiplier": 100,
+      "payout": "1000000",
+      "profit": "0"
+    },
+    {
+      "amountLamports": "1000000",
+      "multiplier": 196,
+      "payout": "1960000",
+      "profit": "960000"
+    },
+    {
+      "amountLamports": "1000000000",
+      "multiplier": 4294967295,
+      "payout": "42949672950000000",
+      "profit": "42949671950000000"
+    },
+    {
+      "amountLamports": "12345",
+      "multiplier": 183,
+      "payout": "22591",
+      "profit": "10246"
+    },
+    {
+      "amountLamports": "999999999999",
+      "multiplier": 101,
+      "payout": "1009999999998",
+      "profit": "9999999999"
+    }
+  ],
+  "deposits": [
+    {
+      "depositLamports": "1000000",
+      "bankrollLamports": "0",
+      "lpSupply": "0",
+      "mintAmount": "1000000"
+    },
+    {
+      "depositLamports": "1000000",
+      "bankrollLamports": "10",
+      "lpSupply": "0",
+      "mintAmount": "1000000"
+    },
+    {
+      "depositLamports": "1000000",
+      "bankrollLamports": "0",
+      "lpSupply": "10",
+      "mintAmount": "1000000"
+    },
+    {
+      "depositLamports": "1000000000",
+      "bankrollLamports": "50000000000",
+      "lpSupply": "50000000000",
+      "mintAmount": "1000000000"
+    },
+    {
+      "depositLamports": "1000000000",
+      "bankrollLamports": "33333333",
+      "lpSupply": "77777777",
+      "mintAmount": "2333333333"
+    },
+    {
+      "depositLamports": "1000000000000000",
+      "bankrollLamports": "1000000000",
+      "lpSupply": "999999999",
+      "mintAmount": "999999999000000"
+    }
+  ],
+  "withdrawals": [
+    {
+      "lpLamports": "1000",
+      "bankrollLamports": "0",
+      "lpSupply": "0",
+      "withdrawalAmount": "0"
+    },
+    {
+      "lpLamports": "1000",
+      "bankrollLamports": "10",
+      "lpSupply": "0",
+      "withdrawalAmount": "0"
+    },
+    {
+      "lpLamports": "25000000000",
+      "bankrollLamports": "50000000000",
+      "lpSupply": "50000000000",
+      "withdrawalAmount": "25000000000"
+    },
+    {
+      "lpLamports": "77777777",
+      "bankrollLamports": "33333333",
+      "lpSupply": "77777777",
+      "withdrawalAmount": "33333333"
+    },
+    {
+      "lpLamports": "999999999",
+      "bankrollLamports": "1000000000",
+      "lpSupply": "999999999",
+      "withdrawalAmount": "1000000000"
+    }
+  ],
+  "outcomeMessages": [
+    {
+      "roundId": "0",
+      "clientSeedHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+      "messageHex": "736f6c2d63726173683a6f7574636f6d653a7631000000000000000001080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+    },
+    {
+      "roundId": "1",
+      "clientSeedHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+      "messageHex": "736f6c2d63726173683a6f7574636f6d653a76310100000000000000020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db"
+    },
+    {
+      "roundId": "42",
+      "clientSeedHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+      "messageHex": "736f6c2d63726173683a6f7574636f6d653a76312a00000000000000030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc"
+    },
+    {
+      "roundId": "18446744073709551615",
+      "clientSeedHex": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+      "messageHex": "736f6c2d63726173683a6f7574636f6d653a7631ffffffffffffffff040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd"
+    }
+  ],
+  "digests": [
+    {
+      "serverSeedHex": "0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2",
+      "clientSeedHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+      "roundId": "0",
+      "digestHex": "58e880e96f8809ac56ac310f9c85eb311b85bdb7966c3e26b16a1410a20229bf"
+    },
+    {
+      "serverSeedHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "clientSeedHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+      "roundId": "0",
+      "digestHex": "f5107920528b18d36f1b37a6d8a3d8695e1442c15ef920541fc16632bed20369"
+    },
+    {
+      "serverSeedHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "clientSeedHex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da",
+      "roundId": "0",
+      "digestHex": "9a193dc348eb875b03dee874e93ff799175d81891dde8bc21d4f3a198c6dd41f"
+    },
+    {
+      "serverSeedHex": "0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2",
+      "clientSeedHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+      "roundId": "1",
+      "digestHex": "21126e0868faf48efcee5f1d066ab854a58e8dcb99ad1efd025ee4516195f247"
+    },
+    {
+      "serverSeedHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "clientSeedHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+      "roundId": "1",
+      "digestHex": "b73b7c9f511d7591f580e1d74d3543fd8411bef15066f237b97482a25721273a"
+    },
+    {
+      "serverSeedHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "clientSeedHex": "020910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4db",
+      "roundId": "1",
+      "digestHex": "2b05b552c820bfeb6f1bd2e2f042e47cb152701537d8563c19ccba24a6dd2036"
+    },
+    {
+      "serverSeedHex": "0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2",
+      "clientSeedHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+      "roundId": "42",
+      "digestHex": "ebf5105d51baca9046a37407b176be7d86a3b8ee5b5f6cd40864866b6405626c"
+    },
+    {
+      "serverSeedHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "clientSeedHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+      "roundId": "42",
+      "digestHex": "7754667c510ff7012185aee0db927be9ffe25a0259b54b984c0c9f87fe4951e6"
+    },
+    {
+      "serverSeedHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "clientSeedHex": "030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc",
+      "roundId": "42",
+      "digestHex": "440bd456e9d23f8f20e1a615f02ab3f2cc3facd127da7ecbf19290a1dd2c83a4"
+    },
+    {
+      "serverSeedHex": "0910171e252c333a41484f565d646b727980878e959ca3aab1b8bfc6cdd4dbe2",
+      "clientSeedHex": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+      "roundId": "18446744073709551615",
+      "digestHex": "78c6a4155f773ed7b85e21ab55e8dad3d0a7ad94f2a5c4f4bdb959fff6aef051"
+    },
+    {
+      "serverSeedHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "clientSeedHex": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+      "roundId": "18446744073709551615",
+      "digestHex": "d79d06e8d74342551195e31bed1a1be5ca388fa27666dd597b284dacdec398a9"
+    },
+    {
+      "serverSeedHex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "clientSeedHex": "040b121920272e353c434a51585f666d747b828990979ea5acb3bac1c8cfd6dd",
+      "roundId": "18446744073709551615",
+      "digestHex": "f13bd6d17fb560956b333bdffb032f7ad453f8b1c7eac1462e0524ec7f66192a"
+    }
+  ],
+  "tickProofs": [
+    {
+      "programIdHex": "050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+      "housePoolHex": "060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df",
+      "playerHex": "070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0",
+      "roundId": "0",
+      "cashoutMultiplier": 100,
+      "elapsedMs": "0",
+      "messageHex": "736f6c2d63726173683a7469636b2d70726f6f663a7631050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df0000000000000000070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0640000000000000000000000"
+    },
+    {
+      "programIdHex": "050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+      "housePoolHex": "060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df",
+      "playerHex": "070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0",
+      "roundId": "7",
+      "cashoutMultiplier": 196,
+      "elapsedMs": "1000",
+      "messageHex": "736f6c2d63726173683a7469636b2d70726f6f663a7631050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df0700000000000000070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0c4000000e803000000000000"
+    },
+    {
+      "programIdHex": "050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+      "housePoolHex": "060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df",
+      "playerHex": "070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0",
+      "roundId": "42",
+      "cashoutMultiplier": 183,
+      "elapsedMs": "12345",
+      "messageHex": "736f6c2d63726173683a7469636b2d70726f6f663a7631050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df2a00000000000000070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0b70000003930000000000000"
+    },
+    {
+      "programIdHex": "050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de",
+      "housePoolHex": "060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8df",
+      "playerHex": "070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0",
+      "roundId": "18446744073709551615",
+      "cashoutMultiplier": 4294967295,
+      "elapsedMs": "18446744073709551615",
+      "messageHex": "736f6c2d63726173683a7469636b2d70726f6f663a7631050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfffffffffffffffff070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0ffffffffffffffffffffffff"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[features]
+resolution = false
+
+[toolchain]
+anchor_version = "0.32.1"
+
+[programs.localnet]
+crash_bankroll = "73fh9mF4FKCx4jsthBTqmXmkaKVoosProuqmxqq9zEmZ"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[workspace]
+members = ["."]

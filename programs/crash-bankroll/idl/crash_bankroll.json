@@ -1,0 +1,1699 @@
+{
+  "address": "73fh9mF4FKCx4jsthBTqmXmkaKVoosProuqmxqq9zEmZ",
+  "metadata": {
+    "name": "crash_bankroll",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Solana crash bankroll program"
+  },
+  "instructions": [
+    {
+      "name": "claim_withdrawal",
+      "discriminator": [
+        118,
+        206,
+        173,
+        38,
+        239,
+        165,
+        65,
+        30
+      ],
+      "accounts": [
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "withdrawal_request",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "rent"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "commit_game_round",
+      "discriminator": [
+        4,
+        166,
+        210,
+        227,
+        65,
+        39,
+        110,
+        236
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "server_hash_commit",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "client_seed_commit",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "deposit_bankroll",
+      "discriminator": [
+        96,
+        240,
+        186,
+        95,
+        11,
+        97,
+        160,
+        248
+      ],
+      "accounts": [
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "lp_mint",
+          "writable": true
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "player_lp_token_account",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "associated_token_program"
+        },
+        {
+          "name": "rent"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "finalize_round",
+      "discriminator": [
+        239,
+        160,
+        254,
+        11,
+        254,
+        144,
+        53,
+        148
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "previous_round",
+          "optional": true
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "revealed_seed",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "initialize_house_pool",
+      "discriminator": [
+        162,
+        68,
+        193,
+        249,
+        65,
+        236,
+        128,
+        6
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "program"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "lp_mint",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "rent"
+        }
+      ],
+      "args": [
+        {
+          "name": "house_edge_bps",
+          "type": "u16"
+        },
+        {
+          "name": "tick_authority",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "initialize_round_timing",
+      "discriminator": [
+        53,
+        157,
+        158,
+        67,
+        97,
+        34,
+        202,
+        164
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round"
+        },
+        {
+          "name": "round_timing",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "clock"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "mark_crashed",
+      "discriminator": [
+        189,
+        40,
+        54,
+        204,
+        103,
+        147,
+        221,
+        94
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool"
+        },
+        {
+          "name": "round",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "place_bet",
+      "discriminator": [
+        222,
+        62,
+        67,
+        220,
+        63,
+        166,
+        126,
+        33
+      ],
+      "accounts": [
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "user_bet",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "auto_cashout",
+          "type": "u32"
+        }
+      ]
+    },
+    {
+      "name": "set_pause",
+      "discriminator": [
+        63,
+        32,
+        154,
+        2,
+        56,
+        103,
+        79,
+        45
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "is_paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "set_unbonding_period",
+      "discriminator": [
+        70,
+        4,
+        201,
+        140,
+        139,
+        84,
+        36,
+        230
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "unbonding_seconds",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "settle_cashout",
+      "discriminator": [
+        251,
+        146,
+        206,
+        108,
+        237,
+        124,
+        231,
+        135
+      ],
+      "accounts": [
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "round_timing"
+        },
+        {
+          "name": "player",
+          "writable": true
+        },
+        {
+          "name": "user_bet",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "rent"
+        },
+        {
+          "name": "clock"
+        },
+        {
+          "name": "instruction_sysvar"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "multiplier",
+          "type": "u32"
+        },
+        {
+          "name": "elapsed_ms",
+          "type": "u64"
+        },
+        {
+          "name": "tick_proof",
+          "type": {
+            "array": [
+              "u8",
+              64
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_round",
+      "discriminator": [
+        144,
+        144,
+        43,
+        7,
+        193,
+        42,
+        217,
+        215
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "round_timing",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "clock"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "client_seed",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_round",
+      "discriminator": [
+        102,
+        72,
+        126,
+        187,
+        12,
+        18,
+        16,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "round",
+          "writable": true
+        },
+        {
+          "name": "round_timing"
+        },
+        {
+          "name": "clock"
+        }
+      ],
+      "args": [
+        {
+          "name": "round_id",
+          "type": "u64"
+        },
+        {
+          "name": "revealed_seed",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_bankroll",
+      "discriminator": [
+        192,
+        140,
+        2,
+        88,
+        97,
+        96,
+        72,
+        54
+      ],
+      "accounts": [
+        {
+          "name": "house_pool",
+          "writable": true
+        },
+        {
+          "name": "lp_mint",
+          "writable": true
+        },
+        {
+          "name": "player",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "player_lp_token_account",
+          "writable": true
+        },
+        {
+          "name": "withdrawal_request",
+          "writable": true
+        },
+        {
+          "name": "bankroll_vault",
+          "writable": true
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "associated_token_program"
+        },
+        {
+          "name": "rent"
+        }
+      ],
+      "args": [
+        {
+          "name": "lp_amount",
+          "type": "u64"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "BankrollVault",
+      "discriminator": [
+        133,
+        9,
+        73,
+        205,
+        23,
+        161,
+        208,
+        40
+      ]
+    },
+    {
+      "name": "GameRound",
+      "discriminator": [
+        69,
+        45,
+        252,
+        31,
+        254,
+        31,
+        101,
+        146
+      ]
+    },
+    {
+      "name": "HousePool",
+      "discriminator": [
+        88,
+        176,
+        96,
+        253,
+        157,
+        135,
+        125,
+        32
+      ]
+    },
+    {
+      "name": "RoundTiming",
+      "discriminator": [
+        2,
+        44,
+        79,
+        64,
+        49,
+        58,
+        116,
+        26
+      ]
+    },
+    {
+      "name": "UserBet",
+      "discriminator": [
+        180,
+        131,
+        8,
+        241,
+        60,
+        243,
+        46,
+        63
+      ]
+    },
+    {
+      "name": "WithdrawalRequest",
+      "discriminator": [
+        242,
+        88,
+        147,
+        173,
+        182,
+        62,
+        229,
+        193
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "BetPlaced",
+      "discriminator": [
+        88,
+        88,
+        145,
+        226,
+        126,
+        206,
+        32,
+        0
+      ]
+    },
+    {
+      "name": "CashoutSettled",
+      "discriminator": [
+        61,
+        79,
+        95,
+        231,
+        82,
+        226,
+        222,
+        30
+      ]
+    },
+    {
+      "name": "PauseChanged",
+      "discriminator": [
+        238,
+        188,
+        213,
+        78,
+        134,
+        209,
+        178,
+        218
+      ]
+    },
+    {
+      "name": "PoolDeposited",
+      "discriminator": [
+        148,
+        17,
+        86,
+        50,
+        113,
+        125,
+        70,
+        132
+      ]
+    },
+    {
+      "name": "PoolInitialized",
+      "discriminator": [
+        100,
+        118,
+        173,
+        87,
+        12,
+        198,
+        254,
+        229
+      ]
+    },
+    {
+      "name": "RoundCommitted",
+      "discriminator": [
+        42,
+        214,
+        109,
+        128,
+        88,
+        18,
+        110,
+        67
+      ]
+    },
+    {
+      "name": "RoundCrashed",
+      "discriminator": [
+        104,
+        188,
+        155,
+        220,
+        227,
+        244,
+        69,
+        38
+      ]
+    },
+    {
+      "name": "RoundFinalized",
+      "discriminator": [
+        43,
+        187,
+        17,
+        193,
+        36,
+        241,
+        48,
+        82
+      ]
+    },
+    {
+      "name": "RoundStarted",
+      "discriminator": [
+        180,
+        209,
+        2,
+        244,
+        238,
+        48,
+        170,
+        120
+      ]
+    },
+    {
+      "name": "RoundVoided",
+      "discriminator": [
+        236,
+        16,
+        226,
+        252,
+        168,
+        201,
+        103,
+        69
+      ]
+    },
+    {
+      "name": "UnbondingPeriodChanged",
+      "discriminator": [
+        217,
+        1,
+        39,
+        128,
+        99,
+        110,
+        9,
+        6
+      ]
+    },
+    {
+      "name": "WithdrawalClaimed",
+      "discriminator": [
+        9,
+        131,
+        99,
+        68,
+        7,
+        105,
+        180,
+        36
+      ]
+    },
+    {
+      "name": "WithdrawalRequested",
+      "discriminator": [
+        75,
+        207,
+        21,
+        12,
+        160,
+        102,
+        150,
+        55
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "InvalidAuthority"
+    },
+    {
+      "code": 6001,
+      "name": "InvalidHouseEdge"
+    },
+    {
+      "code": 6002,
+      "name": "InvalidMaxPayoutRatio"
+    },
+    {
+      "code": 6003,
+      "name": "InvalidUnbondingPeriod"
+    },
+    {
+      "code": 6004,
+      "name": "InvalidAmount"
+    },
+    {
+      "code": 6005,
+      "name": "InvalidAutoCashout"
+    },
+    {
+      "code": 6006,
+      "name": "ArithmeticOverflow"
+    },
+    {
+      "code": 6007,
+      "name": "BankrollAccountingMismatch"
+    },
+    {
+      "code": 6008,
+      "name": "InvalidMint"
+    },
+    {
+      "code": 6009,
+      "name": "PoolPaused"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidRound"
+    },
+    {
+      "code": 6011,
+      "name": "InvalidRoundId"
+    },
+    {
+      "code": 6012,
+      "name": "RoundNotWaiting"
+    },
+    {
+      "code": 6013,
+      "name": "RoundNotActive"
+    },
+    {
+      "code": 6014,
+      "name": "RoundNotCrashed"
+    },
+    {
+      "code": 6015,
+      "name": "RoundAlreadySettled"
+    },
+    {
+      "code": 6016,
+      "name": "InvalidCommitment"
+    },
+    {
+      "code": 6017,
+      "name": "InvalidPreviousRound"
+    },
+    {
+      "code": 6018,
+      "name": "PreviousRoundNotSettled"
+    },
+    {
+      "code": 6019,
+      "name": "SeedChainMismatch"
+    },
+    {
+      "code": 6020,
+      "name": "InvalidTickProof"
+    },
+    {
+      "code": 6021,
+      "name": "InvalidElapsed"
+    },
+    {
+      "code": 6022,
+      "name": "BetAlreadyClaimed"
+    },
+    {
+      "code": 6023,
+      "name": "InvalidPlayer"
+    },
+    {
+      "code": 6024,
+      "name": "ReserveViolation"
+    },
+    {
+      "code": 6025,
+      "name": "ActiveWithdrawalExists"
+    },
+    {
+      "code": 6026,
+      "name": "WithdrawalNotMature"
+    },
+    {
+      "code": 6027,
+      "name": "WithdrawalQueueMismatch"
+    },
+    {
+      "code": 6028,
+      "name": "InsufficientVaultLiquidity"
+    },
+    {
+      "code": 6029,
+      "name": "VaultAccountingMismatch"
+    },
+    {
+      "code": 6030,
+      "name": "InvalidStatus"
+    },
+    {
+      "code": 6031,
+      "name": "RoundAlreadyActive"
+    },
+    {
+      "code": 6032,
+      "name": "ActiveRoundMismatch"
+    },
+    {
+      "code": 6033,
+      "name": "InvalidClientSeed"
+    },
+    {
+      "code": 6034,
+      "name": "InvalidTickSemantics"
+    },
+    {
+      "code": 6035,
+      "name": "VoidGracePeriodActive"
+    },
+    {
+      "code": 6036,
+      "name": "VoidHasWagers"
+    }
+  ],
+  "types": [
+    {
+      "name": "BankrollVault",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BetPlaced",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "auto_cashout",
+            "type": "u32"
+          },
+          {
+            "name": "reserved_profit",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CashoutSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "multiplier",
+            "type": "u32"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "payout_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "actual_profit",
+            "type": "u64"
+          },
+          {
+            "name": "elapsed_ms",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GameRound",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "server_hash_commit",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "client_seed_commit",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "revealed_seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "crash_multiplier",
+            "type": "u32"
+          },
+          {
+            "name": "total_wagered",
+            "type": "u64"
+          },
+          {
+            "name": "total_payout",
+            "type": "u64"
+          },
+          {
+            "name": "total_profit_reserved",
+            "type": "u64"
+          },
+          {
+            "name": "total_cashed_staked",
+            "type": "u64"
+          },
+          {
+            "name": "client_seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "start_slot",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "RoundStatus"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "HousePool",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "tick_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "total_sol_staked",
+            "type": "u64"
+          },
+          {
+            "name": "lp_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "house_edge_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_payout_ratio_bps",
+            "type": "u16"
+          },
+          {
+            "name": "unbonding_seconds",
+            "type": "i64"
+          },
+          {
+            "name": "active_wager_reserve",
+            "type": "u64"
+          },
+          {
+            "name": "active_profit_reserve",
+            "type": "u64"
+          },
+          {
+            "name": "total_queued_withdrawals",
+            "type": "u64"
+          },
+          {
+            "name": "next_round_id",
+            "type": "u64"
+          },
+          {
+            "name": "has_active_round",
+            "type": "bool"
+          },
+          {
+            "name": "active_round_id",
+            "type": "u64"
+          },
+          {
+            "name": "is_paused",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PauseChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "is_paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PoolDeposited",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "lp_minted",
+            "type": "u64"
+          },
+          {
+            "name": "total_sol_staked",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PoolInitialized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "tick_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "lp_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "house_edge_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundCommitted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "server_hash_commit",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "client_seed_commit",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundCrashed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundFinalized",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "revealed_seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "crash_multiplier",
+            "type": "u32"
+          },
+          {
+            "name": "total_wagered",
+            "type": "u64"
+          },
+          {
+            "name": "total_payout",
+            "type": "u64"
+          },
+          {
+            "name": "total_cashed_staked",
+            "type": "u64"
+          },
+          {
+            "name": "uncashed_stakes",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundStarted",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "client_seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "start_slot",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Waiting"
+          },
+          {
+            "name": "Active"
+          },
+          {
+            "name": "Crashed"
+          },
+          {
+            "name": "Settled"
+          },
+          {
+            "name": "Voided"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundTiming",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "start_timestamp",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoundVoided",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "revealed_seed",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "total_wagered",
+            "type": "u64"
+          },
+          {
+            "name": "total_payout",
+            "type": "u64"
+          },
+          {
+            "name": "uncashed_stakes",
+            "type": "u64"
+          },
+          {
+            "name": "grace_ms",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UnbondingPeriodChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "previous_unbonding_seconds",
+            "type": "i64"
+          },
+          {
+            "name": "unbonding_seconds",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserBet",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "round_id",
+            "type": "u64"
+          },
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "auto_cashout",
+            "type": "u32"
+          },
+          {
+            "name": "reserved_profit",
+            "type": "u64"
+          },
+          {
+            "name": "payout_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "cashed_out_multiplier",
+            "type": "u32"
+          },
+          {
+            "name": "claimed",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawalClaimed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "total_queued_withdrawals",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawalRequest",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unbond_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WithdrawalRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "player",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unbond_at",
+            "type": "i64"
+          },
+          {
+            "name": "total_queued_withdrawals",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ],
+  "constants": [
+    {
+      "name": "VOID_ROUND_GRACE_MS",
+      "type": "i64",
+      "value": "3600000"
+    }
+  ]
+}

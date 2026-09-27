@@ -1,0 +1,165 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  crashMultiplierFromDigest,
+  mintAmountForDeposit,
+  outcomeDigest,
+  outcomeMessage,
+  payoutLamports,
+  profitLamports,
+  withdrawalAmount
+} from "../src/math.js";
+import { tickProofMessage } from "../src/domain.js";
+
+interface CrashMultiplierVector {
+  readonly name: string;
+  readonly digestHex: string;
+  readonly houseEdgeBps: number;
+  readonly crashMultiplier: number;
+}
+
+interface PayoutVector {
+  readonly amountLamports: string;
+  readonly multiplier: number;
+  readonly payout: string;
+  readonly profit: string;
+}
+
+interface DepositVector {
+  readonly depositLamports: string;
+  readonly bankrollLamports: string;
+  readonly lpSupply: string;
+  readonly mintAmount: string;
+}
+
+interface WithdrawalVector {
+  readonly lpLamports: string;
+  readonly bankrollLamports: string;
+  readonly lpSupply: string;
+  readonly withdrawalAmount: string;
+}
+
+interface OutcomeMessageVector {
+  readonly roundId: string;
+  readonly clientSeedHex: string;
+  readonly messageHex: string;
+}
+
+interface DigestVector {
+  readonly serverSeedHex: string;
+  readonly clientSeedHex: string;
+  readonly roundId: string;
+  readonly digestHex: string;
+}
+
+interface TickProofVector {
+  readonly programIdHex: string;
+  readonly housePoolHex: string;
+  readonly playerHex: string;
+  readonly roundId: string;
+  readonly cashoutMultiplier: number;
+  readonly elapsedMs: string;
+  readonly messageHex: string;
+}
+
+interface MathVectors {
+  readonly version: number;
+  readonly crashMultipliers: readonly CrashMultiplierVector[];
+  readonly payouts: readonly PayoutVector[];
+  readonly deposits: readonly DepositVector[];
+  readonly withdrawals: readonly WithdrawalVector[];
+  readonly outcomeMessages: readonly OutcomeMessageVector[];
+  readonly digests: readonly DigestVector[];
+  readonly tickProofs: readonly TickProofVector[];
+}
+
+const vectorsPath = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../test-vectors/math-vectors.json"
+);
+
+const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors;
+
+const fromHex = (hex: string): Uint8Array => Uint8Array.from(Buffer.from(hex, "hex"));
+
+describe("shared math vectors", () => {
+  it("is the fixture the on-chain program is tested against", () => {
+    expect(vectors.version).toBe(1);
+    expect(vectors.crashMultipliers.length).toBeGreaterThan(0);
+  });
+
+  it("derives the same crash multipliers as the program", () => {
+    for (const vector of vectors.crashMultipliers) {
+      const derivation = crashMultiplierFromDigest(
+        fromHex(vector.digestHex),
+        vector.houseEdgeBps
+      );
+      expect(`${vector.name}:${derivation.crashMultiplier}`).toBe(
+        `${vector.name}:${vector.crashMultiplier}`
+      );
+    }
+  });
+
+  it("pays out and books profit exactly like the program", () => {
+    for (const vector of vectors.payouts) {
+      const amount = BigInt(vector.amountLamports);
+      expect(`${vector.amountLamports}@${vector.multiplier}:${payoutLamports(amount, vector.multiplier)}`).toBe(
+        `${vector.amountLamports}@${vector.multiplier}:${vector.payout}`
+      );
+      expect(`${vector.amountLamports}@${vector.multiplier}:${profitLamports(amount, vector.multiplier)}`).toBe(
+        `${vector.amountLamports}@${vector.multiplier}:${vector.profit}`
+      );
+    }
+  });
+
+  it("builds byte-identical outcome and tick proof messages", async () => {
+    for (const vector of vectors.outcomeMessages) {
+      const message = outcomeMessage(BigInt(vector.roundId), fromHex(vector.clientSeedHex));
+      expect(Buffer.from(message).toString("hex")).toBe(vector.messageHex);
+    }
+    for (const vector of vectors.digests) {
+      const digest = await outcomeDigest(
+        fromHex(vector.serverSeedHex),
+        fromHex(vector.clientSeedHex),
+        BigInt(vector.roundId)
+      );
+      expect(Buffer.from(digest).toString("hex")).toBe(vector.digestHex);
+    }
+    for (const vector of vectors.tickProofs) {
+      const message = tickProofMessage({
+        programId: fromHex(vector.programIdHex),
+        housePool: fromHex(vector.housePoolHex),
+        player: fromHex(vector.playerHex),
+        roundId: BigInt(vector.roundId),
+        cashoutMultiplier: vector.cashoutMultiplier,
+        elapsedMs: BigInt(vector.elapsedMs)
+      });
+      expect(Buffer.from(message).toString("hex")).toBe(vector.messageHex);
+    }
+  });
+
+  it("prices deposits and withdrawals exactly like the program", () => {
+    for (const vector of vectors.deposits) {
+      expect(
+        mintAmountForDeposit(
+          BigInt(vector.depositLamports),
+          BigInt(vector.bankrollLamports),
+          BigInt(vector.lpSupply)
+        ).toString()
+      ).toBe(vector.mintAmount);
+    }
+    for (const vector of vectors.withdrawals) {
+      expect(
+        withdrawalAmount(
+          BigInt(vector.lpLamports),
+          BigInt(vector.bankrollLamports),
+          BigInt(vector.lpSupply)
+        ).toString()
+      ).toBe(vector.withdrawalAmount);
+    }
+  });
+});

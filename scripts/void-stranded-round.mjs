@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import web3 from "@solana/web3.js";
+import anchor from "@coral-xyz/anchor";
+
+const { Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } = web3;
+const { AnchorProvider, BN, Program, Wallet } = anchor;
+
+const DEFAULT_VOID_GRACE_SECONDS = 3_600;
+
+const USAGE = `Usage:
+  node scripts/void-stranded-round.mjs --program <id> --round <id> --seed-hex <64 hex chars> [options]
+
+Recovers a pool stranded by a round that was committed but can never be settled, for example
+when the engine that committed it lost its server seed. The round is voided rather than settled,
+so no payouts are made; the committed seed is revealed so the seed chain stays verifiable.
+
+Options:
+  --rpc <url>        cluster RPC endpoint (default: $SOLANA_RPC_URL)
+  --program <id>     deployed program id (default: $SOLANA_PROGRAM_ID)
+  --pool <address>   house pool address (default: derived)
+  --round <id>       round id to void (required)
+  --seed-hex <hex>   the server seed committed for that round (required)
+  --keypair <path>   authority keypair (default: $RELAYER_KEYPAIR_PATH)
+  --initialize-timing  create the round timing first when a never-started round has none
+  --dry-run          validate and print the outcome without signing
+`;
+
+const parseArgs = (argv) => {
+  const args = { dryRun: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+      if (token === "--dry-run") {
+      args.dryRun = true;
+      continue;
+    }
+    if (token === "--initialize-timing") {
+      args.initializeTiming = true;
+      continue;
+    }
+    if (!token.startsWith("--")) {
+      throw new Error(`Unexpected argument: ${token}`);
+    }
+    const key = token.slice(2).replace(/-([a-z])/g, (_, character) => character.toUpperCase());
+    const value = argv[index + 1];
+    if (value === undefined) {
+      throw new Error(`Missing value for ${token}`);
+    }
+    args[key] = value;
+    index += 1;
+  }
+  return args;
+};
+
+const instructionsOf = (program) =>
+  /** @type {{
+   *   voidRound: (roundId: BN, revealedSeed: number[]) => {
+   *     accountsStrict: (accounts: Record<string, PublicKey>) => { rpc: () => Promise<string> };
+   *   };
+   *   initializeRoundTiming: (roundId: BN) => {
+   *     accountsStrict: (accounts: Record<string, PublicKey>) => { rpc: () => Promise<string> };
+   *   };
+   * }} */ (program.methods);
+
+const idlGraceMs = (idl) => {
+  const constant = (idl.constants ?? []).find(
+    (entry) => entry.name === "VOID_ROUND_GRACE_MS"
+  );
+  if (constant === undefined) {
+    return DEFAULT_VOID_GRACE_SECONDS * 1_000;
+  }
+  return Number(constant.value);
+};
+
+const enumName = (value) => {
+  if (typeof value === "string") {
+    return value.toLowerCase();
+  }
+  if (value !== null && typeof value === "object") {
+    const key = Object.keys(value)[0];
+    return key === undefined ? "unknown" : key.toLowerCase();
+  }
+  return "unknown";
+};
+
+const fail = (reason, detail) => {
+  console.error(`Refusing to void: ${reason}`);
+  if (detail !== undefined) {
+    console.error(`  ${detail}`);
+  }
+  process.exit(1);
+};
+
+const confirmByStatus = async (connection, signature, blockhash) => {
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    const { value } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true });
+    const status = value[0];
+    if (status !== null && status !== undefined) {
+      if (status.err === null) {
+        return status;
+      }
+      const logs = await connection.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+      const programLogs = logs?.meta?.logMessages?.filter((line) => line.startsWith("Program ")) ?? [];
+      throw new Error(`void transaction failed: ${JSON.stringify(status.err)}${programLogs.length > 0 ? `\n${programLogs.join("\n")}` : ""}`);
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`timed out confirming ${signature}; check the signature before retrying, the transaction may still land`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+};
+
+const main = async () => {
+  const args = parseArgs(process.argv.slice(2));
+  const rpcUrl = args.rpc ?? process.env.SOLANA_RPC_URL;
+  const programIdText = args.program ?? process.env.SOLANA_PROGRAM_ID;
+  const keypairPath = args.keypair ?? process.env.RELAYER_KEYPAIR_PATH;
+  if (rpcUrl === undefined) {
+    fail("--rpc or SOLANA_RPC_URL is required");
+  }
+  if (programIdText === undefined) {
+    fail("--program or SOLANA_PROGRAM_ID is required");
+  }
+  if (keypairPath === undefined) {
+    fail("--keypair or RELAYER_KEYPAIR_PATH is required");
+  }
+  if (args.round === undefined) {
+    fail("--round is required");
+  }
+  if (args.seedHex === undefined) {
+    fail("--seed-hex is required");
+  }
+
+  const roundId = Number(args.round);
+  if (!Number.isSafeInteger(roundId) || roundId < 0) {
+    fail("--round must be a non-negative integer");
+  }
+  const seedHex = args.seedHex.toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(seedHex)) {
+    fail("--seed-hex must be 64 hex characters");
+  }
+  const revealedSeed = Uint8Array.from(seedHex.match(/../g).map((byte) => parseInt(byte, 16)));
+
+  const programId = new PublicKey(programIdText);
+  const authority = Keypair.fromSecretKey(
+    Uint8Array.from(JSON.parse(readFileSync(resolve(keypairPath), "utf8")))
+  );
+  const idl = JSON.parse(
+    readFileSync(resolve("programs/crash-bankroll/idl/crash_bankroll.json"), "utf8")
+  );
+  const connection = new Connection(rpcUrl, "confirmed");
+  const provider = new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" });
+  const program = new Program({ ...idl, address: programId.toBase58() }, provider);
+  const graceMs = idlGraceMs(idl);
+  const graceSeconds = Math.ceil(graceMs / 1_000);
+
+  const pda = (seed, ...rest) =>
+    PublicKey.findProgramAddressSync([Buffer.from(seed), ...rest], programId)[0];
+  const housePool = args.pool === undefined ? pda("house-pool") : new PublicKey(args.pool);
+  const roundSeed = (() => {
+    const buffer = Buffer.alloc(8);
+    buffer.writeBigUInt64LE(BigInt(roundId));
+    return buffer;
+  })();
+  const round = pda("round", roundSeed);
+  const roundTiming = pda("round-timing", roundSeed);
+
+  const pool = await program.account.housePool.fetch(housePool, "confirmed");
+  if (!pool.hasActiveRound) {
+    fail("the pool has no in-flight round", "nothing to recover");
+  }
+  if (String(pool.activeRoundId) !== String(roundId)) {
+    fail(
+      `the in-flight round is ${pool.activeRoundId}, not ${roundId}`,
+      "pass --round with the active round id"
+    );
+  }
+
+  const roundState = await program.account.gameRound.fetch(round, "confirmed");
+  const status = enumName(roundState.status);
+  if (!["waiting", "active", "crashed"].includes(status)) {
+    fail(`round ${roundId} is already ${status}`);
+  }
+
+  const commitment = Buffer.from(roundState.serverHashCommit);
+  const digest = createHash("sha256").update(Buffer.from(revealedSeed)).digest();
+  if (!digest.equals(commitment)) {
+    fail(
+      "the supplied seed does not match the committed hash",
+      "voiding requires the committed server seed so the seed chain stays verifiable"
+    );
+  }
+
+  const timing = await program.account.roundTiming
+    .fetch(roundTiming, "confirmed")
+    .catch(() => undefined);
+  const hasTiming = timing !== undefined && Number(timing.startTimestamp) > 0;
+  const neverStarted = status === "waiting" && BigInt(roundState.totalWagered) === 0n;
+  let voidableAt;
+  if (hasTiming) {
+    const startSeconds = Number(timing.startTimestamp);
+    const elapsedSeconds = Math.floor(Date.now() / 1_000) - startSeconds;
+    voidableAt = startSeconds + graceSeconds;
+    if (elapsedSeconds < graceSeconds) {
+      const remainingSeconds = graceSeconds - elapsedSeconds;
+      const human = remainingSeconds >= 60
+        ? `${Math.ceil(remainingSeconds / 60)} minutes`
+        : `${remainingSeconds} seconds`;
+      fail(
+        `the void grace period has ${human} left`,
+        `voidable at ${new Date(voidableAt * 1_000).toISOString()}`
+      );
+    }
+  } else if (neverStarted) {
+    voidableAt = Math.floor(Date.now() / 1_000);
+  } else if (args.initializeTiming === true) {
+    await instructionsOf(program).initializeRoundTiming(new BN(roundId))
+      .accountsStrict({
+        authority: authority.publicKey,
+        housePool,
+        round,
+        roundTiming,
+        systemProgram: SystemProgram.programId,
+        clock: SYSVAR_CLOCK_PUBKEY
+      })
+      .rpc();
+    console.log(`created round timing for round ${roundId}; the grace period starts now`);
+    console.log("re-run this command once the grace period has elapsed");
+    return;
+  } else {
+    fail(
+      `round ${roundId} has no round timing and holds wagers`,
+      "restore the engine that committed it, or settle the round before voiding"
+    );
+  }
+  if (neverStarted) {
+    console.log(`round ${roundId} never started and holds no wagers, so no grace period applies`);
+  }
+
+  const wagered = BigInt(roundState.totalWagered);
+  const cashed = BigInt(roundState.totalCashedStaked);
+  const uncashed = wagered - cashed;
+  const staked = BigInt(pool.totalSolStaked);
+  console.log("void preview");
+  console.log(`  round              ${roundId} (${status})`);
+  console.log(`  committed seed     verified against the on-chain hash`);
+  console.log(
+    hasTiming
+      ? `  elapsed            ${Math.floor(Date.now() / 1_000) - Number(timing.startTimestamp)}s (grace ${graceSeconds}s)`
+      : "  elapsed            not started, so the grace period does not apply"
+  );
+  console.log(`  total wagered      ${wagered} lamports`);
+  console.log(`  total paid out     ${cashed} lamports`);
+  console.log(`  uncashed stakes    ${uncashed} lamports stay in the vault`);
+  console.log(`  staked before      ${staked}`);
+  console.log(`  staked after       ${staked + uncashed}`);
+  console.log(`  profit reserve     ${pool.activeProfitReserve} -> 0`);
+  console.log(`  wager reserve      ${pool.activeWagerReserve} -> 0`);
+  console.log(`  payouts made       none; due auto cashouts are forfeited`);
+
+  if (args.dryRun) {
+    console.log("\ndry run: nothing was signed or submitted");
+    return;
+  }
+
+  const transaction = await instructionsOf(program)
+    .voidRound(new BN(roundId), [...revealedSeed])
+    .accountsStrict({
+      authority: authority.publicKey,
+      housePool,
+      round,
+      roundTiming,
+      clock: SYSVAR_CLOCK_PUBKEY
+    })
+    .transaction();
+  // Anchor's rpc() helper confirms through signatureSubscribe, which many hosted
+  // endpoints do not serve. Without this the transaction can land on chain while
+  // the tool reports a failure, so confirmation is polled by signature status.
+  transaction.feePayer = authority.publicKey;
+  transaction.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
+  transaction.sign(authority);
+  const signature = await connection.sendRawTransaction(transaction.serialize(), {
+    preflightCommitment: "confirmed"
+  });
+  await confirmByStatus(connection, signature, transaction.recentBlockhash);
+  console.log(`\nvoided in transaction ${signature}`);
+};
+
+main().catch((error) => {
+  if (error instanceof Error && error.message.startsWith("Refusing to void:")) {
+    process.exit(1);
+  }
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
+
+export { USAGE };

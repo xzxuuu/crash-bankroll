@@ -1,0 +1,12 @@
+[workspace]
+members = ["programs/crash-bankroll"]
+resolver = "2"
+
+[profile.release]
+overflow-checks = true
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "allow", check-cfg = [
+  "cfg(feature, values(\"anchor-debug\", \"custom-heap\", \"custom-panic\"))",
+  "cfg(solana)",
+] }
