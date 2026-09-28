@@ -4,6 +4,15 @@ resolver = "2"
 
 [profile.release]
 overflow-checks = true
+# The loader only accepts a programdata extension of at least 10240 bytes per
+# transaction, so a binary that grows by less than that cannot be uploaded over
+# an existing deployment at all. Stripping also lowers the rent every operator
+# has to front for the upload buffer.
+strip = "symbols"
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+panic = "abort"
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = [

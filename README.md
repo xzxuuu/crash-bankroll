@@ -131,7 +131,20 @@ drives a whole round through the real gateway and program.
 The upgrade script derives its funding requirement from chain state: a binary this size
 is uploaded through a rent-exempt buffer that the deploy key fronts, so the balance has
 to cover the buffer rent plus the programdata rent delta plus fees even though most of it
-is returned afterwards.
+is returned afterwards. If an upload fails part way, the script closes the buffer it left
+behind, because that account is holding the operator's whole deposit until it does.
+
+The release profile is tuned for size (`strip`, fat LTO, one codegen unit, `opt-level = "z"`,
+`panic = "abort"`). This is not only about rent: the loader refuses a programdata
+extension smaller than 10,240 bytes, so a program that grows by less than that cannot be
+uploaded over an existing deployment at all. Keeping the binary under the size already
+deployed is what makes upgrades possible.
+
+`set_max_payout_ratio` is authority-only and bounded to 1..=5000 bps, and is refused while
+a round is live. The house edge stays immutable for the life of the pool because players
+deposit against it, but the payout ratio is a risk limit that has to track the size of the
+bankroll: a pool created with a tight cap can never accept an ordinary bet, and without
+this there is no way to fix it. Use `scripts/set-payout-ratio.mjs` to change it.
 
 ## Notes
 

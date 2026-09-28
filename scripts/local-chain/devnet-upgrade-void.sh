@@ -67,13 +67,29 @@ PY
 anchor build --skip-lint >/dev/null 2>&1 || { echo "build failed" >&2; exit 1; }
 
 echo "upgrading program $PROGRAM_ID ..."
+DEPLOY_LOG=$T/devnet-deploy-run.log
 solana -u "$RPC" program deploy \
   --keypair "$DEPLOY_KEYPAIR" \
   --program-id "$PROGRAM_ID" \
   --upgrade-authority "$DEPLOY_KEYPAIR" \
   --use-rpc \
   --commitment confirmed \
-  $REPO/target/deploy/crash_bankroll.so 2>&1 | tail -4
+  $REPO/target/deploy/crash_bankroll.so > $DEPLOY_LOG 2>&1
+DEPLOY_STATUS=$?
+if [ $DEPLOY_STATUS != "0" ]; then
+  # A failed upload leaves a rent exempt buffer account holding the whole binary,
+  # which is the operator's deposit. Reclaim it before reporting the failure.
+  BUFFER=$(sed -n 's/^solana program close \([A-Za-z0-9]*\)$/\1/p' $DEPLOY_LOG | tail -1)
+  echo "deploy failed:" >&2
+  tail -4 $DEPLOY_LOG >&2
+  if [ -n "$BUFFER" ]; then
+    echo "reclaiming the upload buffer $BUFFER" >&2
+    solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" 2>&1 | tail -2 >&2
+  fi
+  echo "balance after the failed attempt: $(solana -u "$RPC" balance $(solana-keygen pubkey $DEPLOY_KEYPAIR) 2>/dev/null | awk '{print $1}') SOL" >&2
+  exit 1
+fi
+tail -2 $DEPLOY_LOG
 echo "balance after upgrade: $(solana -u "$RPC" balance $(solana-keygen pubkey $DEPLOY_KEYPAIR) | awk '{print $1}') SOL"
 
 # the seed committed for the stranded round, recovered from the seeded test chain
