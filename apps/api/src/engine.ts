@@ -100,6 +100,7 @@ const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
 const POST_CRASH_CASHOUT_PASSES = 3;
 const POST_CRASH_CASHOUT_BET_SCAN = 512;
+const POST_CRASH_CASHOUT_POLL_MS = 250;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
 
 export class EngineError extends Error {
@@ -430,6 +431,22 @@ export class CrashEngine {
   }
 
   private async voidableAt(roundId: number): Promise<number | undefined> {
+    const round = await this.gateway.getRoundState?.(roundId).catch(() => undefined);
+    if (round === undefined) {
+      return undefined;
+    }
+    // The program lets the authority void a round straight away when it was never started
+    // or has already crashed and holds no wagers, because neither exposes player funds.
+    // Reporting a grace period here would tell an operator to wait out an hour for a round
+    // that is already reclaimable, which is the difference between clearing a stall and
+    // leaving every later round blocked for the hour.
+    const holdsNoWagers = round.totalWagered === 0n;
+    if (holdsNoWagers && (round.status === "waiting" || round.status === "crashed")) {
+      return 0;
+    }
+    if (round.status === "settled" || round.status === "voided") {
+      return undefined;
+    }
     const timing = await this.gateway.getRoundTiming?.(roundId).catch(() => undefined);
     if (timing === undefined || timing.startTimestamp <= 0) {
       return undefined;
@@ -1238,7 +1255,12 @@ export class CrashEngine {
       return;
     }
     const crashMultiplier = round.crashMultiplier ?? 100;
-    const deadline = this.clock.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
+    // Deliberately real time rather than the injected clock. What this waits for is the
+    // program's tick bound reaching a target, and that bound is measured against the
+    // chain clock, so a deadline on any other clock either gives up before the chain has
+    // caught up or waits for a clock nobody is advancing. On a manual clock the sweep
+    // would give up instantly and write off a player the chain would have paid.
+    const deadline = Date.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
     // The in memory queue is not enough to decide who is owed. A bet that landed at the
     // crash instant is ingested after the pre crash drain has already run, so it never
     // reached the queue, and reporting the round as settled while that player is unpaid
@@ -1267,6 +1289,25 @@ export class CrashEngine {
     }
     const remaining = (): AutoCashoutTarget[] =>
       [...owed.values()].filter((target) => target.bet.cashedOutMultiplier === undefined);
+
+    // The program will not pay a target until its tick bound has reached it, and that
+    // bound runs on the chain clock. Retrying without waiting for it just repeats a
+    // refusal, so wait for the chain to actually get there before trying. Polling the
+    // same function the program mirrors avoids inverting the curve, which is off by one
+    // at the boundary and would either strand a payout or wait for a multiplier the round
+    // never reached.
+    const chainDeadline = deadline;
+    while (remaining().length > 0 && Date.now() < chainDeadline) {
+      const due = remaining();
+      const required = due.reduce((highest, target) => Math.max(highest, target.autoCashout), 0);
+      const elapsedMs = await this.tickElapsedMs(roundId);
+      if (tickMultiplierUpperBound(elapsedMs) >= required) {
+        break;
+      }
+      await new Promise((resolveWait) => setTimeout(resolveWait, POST_CRASH_CASHOUT_POLL_MS));
+    }
+
+    const attemptDeadline = this.clock.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
     for (let pass = 1; pass <= POST_CRASH_CASHOUT_PASSES; pass += 1) {
       const due = remaining();
       if (due.length === 0) {
@@ -1274,12 +1315,12 @@ export class CrashEngine {
       }
       let progressed = false;
       for (const target of due) {
-        if (this.clock.now() >= deadline) {
+        if (this.clock.now() >= attemptDeadline) {
           return;
         }
         let settled = false;
         try {
-          settled = await this.settleDueAutoCashout(target, deadline);
+          settled = await this.settleDueAutoCashout(target, attemptDeadline);
         } catch (error: unknown) {
           // A payout that cannot be made must not hold the round open. Finalize pays
           // nothing and the pool cannot move on until the round closes, so the sweep

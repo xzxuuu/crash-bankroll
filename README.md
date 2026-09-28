@@ -170,6 +170,13 @@ run and so never reached the queue. Before reporting a player unpaid it asks the
 since a stored bet can lag a payout that actually landed, and it never lets a failed
 payout stop the round from closing.
 
+Waiting for the chain to allow a payout is bounded in real time, not on the engine clock,
+because the program will not pay a target until its tick bound has reached it and that
+bound runs on the chain clock. A deadline on any other clock either gives up before the
+chain has caught up or waits for a clock nobody is advancing. The sweep polls the same
+bound function the program mirrors rather than inverting the curve, which is off by one
+at the boundary.
+
 ## Devnet
 
 ```sh

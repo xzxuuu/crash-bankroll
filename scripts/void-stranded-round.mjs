@@ -106,7 +106,7 @@ const describeRejectedTransaction = (error) => {
   return `the chain rejected the void: ${String(named ?? (error instanceof Error ? error.message : error))}`;
 };
 
-const confirmByStatus = async (connection, signature, blockhash) => {
+const confirmByStatus = async (connection, signature) => {
   const deadline = Date.now() + 90_000;
   for (;;) {
     const { value } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true });
@@ -231,11 +231,16 @@ const main = async () => {
     .fetch(roundTiming, "confirmed")
     .catch(() => undefined);
   const hasTiming = timing !== undefined && Number(timing.startTimestamp) > 0;
-  const neverStarted =
-    status === "waiting" &&
+  // The program skips the grace period for a round that was never started and for one
+  // that has already crashed, as long as neither holds wagers. A crashed round is closed
+  // to further bets, so it exposes no player funds, and a round this tool can never
+  // settle is exactly the case where an hour of stalled rounds is worst. This has to
+  // match the program, or the tool refuses a void the program would accept.
+  const voidableWithoutGrace =
+    (status === "waiting" || status === "crashed") &&
     BigInt(roundState.totalWagered) === 0n &&
     BigInt(roundState.totalCashedStaked ?? 0) === 0n;
-  if (!hasTiming && !neverStarted) {
+  if (!hasTiming && !voidableWithoutGrace) {
     // A transient read failure used to look like a round with no timing, which
     // skipped the grace check and sent a void the program was bound to reject.
     fail(
@@ -262,7 +267,7 @@ const main = async () => {
         `voidable at ${new Date(voidableAt * 1_000).toISOString()}`
       );
     }
-  } else if (neverStarted) {
+  } else if (voidableWithoutGrace) {
     voidableAt = Math.floor(Date.now() / 1_000);
   } else if (args.initializeTiming === true) {
     await instructionsOf(program).initializeRoundTiming(new BN(roundId))
@@ -284,8 +289,9 @@ const main = async () => {
       "restore the engine that committed it, or settle the round before voiding"
     );
   }
-  if (neverStarted) {
-    console.log(`round ${roundId} never started and holds no wagers, so no grace period applies`);
+  if (voidableWithoutGrace) {
+    const why = status === "crashed" ? "has crashed" : "never started";
+    console.log(`round ${roundId} ${why} and holds no wagers, so no grace period applies`);
   }
 
   const wagered = BigInt(roundState.totalWagered);
@@ -338,7 +344,7 @@ const main = async () => {
   } catch (error) {
     throw new Error(describeRejectedTransaction(error));
   }
-  await confirmByStatus(connection, signature, transaction.recentBlockhash);
+  await confirmByStatus(connection, signature);
   console.log(`\nvoided in transaction ${signature}`);
 };
 

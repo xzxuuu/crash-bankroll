@@ -14,6 +14,8 @@ import {
 import { AnchorProvider, BN, Program, Wallet, type Idl } from "@coral-xyz/anchor";
 import { describe, expect, it } from "vitest";
 
+import { deriveCrash } from "@crash/shared";
+
 import { loadConfig } from "../src/config.js";
 import { CrashEngine } from "../src/engine.js";
 import { MemoryPersistence } from "../src/persistence.js";
@@ -266,6 +268,16 @@ describeChain("engine against a local validator", () => {
       24,
       Uint8Array.from({ length: 32 }, (_, index) => index + 1)
     );
+    // The client seed is otherwise drawn on chain, which makes the crash point random and
+    // leaves this test asserting a lost bet on some runs and a paid one on others. The bet
+    // below asks for 2x and the assertions that follow are about a bet the round never
+    // reached, so the crash point is pinned below that.
+    const losingClientSeed = await findClientSeedCrashingBelow(
+      seedChain.get(firstRound),
+      firstRound,
+      config.HOUSE_EDGE_BPS,
+      150
+    );
     let id = 0;
     const engine = new CrashEngine({
       config,
@@ -276,6 +288,7 @@ describeChain("engine against a local validator", () => {
       seedChain,
       clock,
       scheduler,
+      randomClientSeed: () => losingClientSeed,
       uuid: () => `chain-engine-${id++}`
     });
 
@@ -593,6 +606,29 @@ const betPublicKey = (programId: PublicKey, roundId: number, player: PublicKey):
 // a public cluster has real slot latency and rate limits, so the waits that poll for
 // on chain state are configurable rather than tuned for a local validator
 const stateWaitMs = Number(process.env.CHAIN_E2E_STATE_WAIT_MS ?? 60_000);
+
+// A client seed is 32 bytes and the crash point is a hash of it, so searching a few
+// thousand candidates lands in the wanted band without any cleverness.
+const findClientSeedCrashingBelow = async (
+  serverSeed: Uint8Array,
+  roundId: number,
+  houseEdgeBps: number,
+  ceiling: number
+): Promise<Uint8Array> => {
+  for (let attempt = 0; attempt < 20_000; attempt += 1) {
+    const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => (index + attempt) % 251);
+    const { crashMultiplier } = await deriveCrash({
+      serverSeed,
+      clientSeed,
+      roundId,
+      houseEdgeBps
+    });
+    if (crashMultiplier <= ceiling) {
+      return clientSeed;
+    }
+  }
+  throw new Error(`could not find a client seed that crashes at or below ${ceiling}`);
+};
 
 const waitUntil = async (predicate: () => boolean, timeoutMs = stateWaitMs): Promise<void> => {
   const deadline = Date.now() + timeoutMs;

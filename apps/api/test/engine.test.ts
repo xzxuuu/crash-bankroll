@@ -1340,6 +1340,72 @@ describe("crash engine", () => {
     }
   });
 
+  it("reports a stranded round with no wagers as reclaimable now", async () => {
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const serverSeed = chain.get(0);
+    const clientSeed = await findNonInstantClientSeed(
+      serverSeed,
+      appConfig.HOUSE_EDGE_BPS,
+      5_000
+    );
+    const startAt = clock.now();
+    const round = createRoundRecord({
+      roundId: 0,
+      commitment: bytesToHex(await seedCommitment(serverSeed)),
+      clientCommitment: bytesToHex(await seedCommitment(clientSeed)),
+      clientSeed: bytesToHex(clientSeed),
+      houseEdgeBps: appConfig.HOUSE_EDGE_BPS,
+      createdAt: startAt
+    });
+    const crashed = {
+      ...round,
+      status: "crashed" as const,
+      startAt,
+      crashAt: startAt + 60_000,
+      updatedAt: startAt
+    };
+    const gateway = new ChainClockGateway({ now: () => clock.now() });
+    await seedActiveRoundOnChain(gateway, crashed);
+    // crashed but never settled, and nobody bet on it
+    await gateway.markCrashed({
+      roundId: 0,
+      crashAt: crashed.crashAt,
+      crashMultiplier: crashed.crashMultiplier ?? 100,
+      outcomeDigest: Uint8Array.from({ length: 32 }, (_, index) => index + 3)
+    });
+    // started a minute ago, so the void grace period has not elapsed
+    gateway.startTimestamp = Math.floor(clock.now() / 1_000) - 60;
+    gateway.chainNowMs = clock.now();
+    expect((await gateway.getRoundState(0))?.status).toBe("crashed");
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence: new MemoryPersistence(),
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      uuid: () => `crashed-stranded-${id++}`
+    });
+    try {
+      const status = await engine.getOperationalStatus();
+      expect(status.chain.recoverable).toBe(true);
+      // a crashed round is closed to further bets and holds no funds, so the program
+      // voids it now. Reporting an hour here would leave every later round blocked.
+      expect(status.chain.voidableAt).toBe(0);
+      expect(status.problems).toContain("chain_round_diverged");
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("refuses to start when the chain is ahead of local persistence", async () => {
     const appConfig = config();
     const clock = new ManualClock();

@@ -107,6 +107,7 @@ const signature = await program.methods
     rent: SYSVAR_RENT_PUBKEY
   })
   .rpc();
+console.log(`INITIALIZED=${signature}`);
 
 // the deploy authority can deposit directly, which avoids an extra funding round trip
 const player =
