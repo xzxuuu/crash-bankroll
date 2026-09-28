@@ -363,11 +363,6 @@ pub fn void_round(ctx: Context<VoidRound>, round_id: u64, revealed_seed: [u8; 32
         CrashBankrollError::InvalidCommitment
     );
 
-    // A round that was committed but never started has no timing to measure against, and
-    // a round that has already crashed is closed to further bets. Neither exposes player
-    // funds, so both are voidable without waiting out a grace period. This is what lets an
-    // operator reclaim a round the engine announced a crash point for but can never settle,
-    // such as a crash point the seed does not produce, without stalling the pool.
     let timing_data = ctx.accounts.round_timing.try_borrow_data()?;
     let start_timestamp = if timing_data.len() == 8 + RoundTiming::LEN {
         i64::from_le_bytes(
@@ -378,16 +373,13 @@ pub fn void_round(ctx: Context<VoidRound>, round_id: u64, revealed_seed: [u8; 32
     } else {
         0
     };
-    let closable_without_grace = (ctx.accounts.round.status == RoundStatus::Waiting
-        && start_timestamp <= 0)
-        || ctx.accounts.round.status == RoundStatus::Crashed;
-    if closable_without_grace {
+    if math::voidable_without_grace(&ctx.accounts.round.status, start_timestamp) {
         require!(
             ctx.accounts.round.total_wagered == 0 && ctx.accounts.round.total_cashed_staked == 0,
             CrashBankrollError::VoidHasWagers
         );
     }
-    let grace_ms = if closable_without_grace {
+    let grace_ms = if math::voidable_without_grace(&ctx.accounts.round.status, start_timestamp) {
         VOID_ROUND_GRACE_MS
     } else {
         void_grace_ms(ctx.accounts.clock.unix_timestamp, start_timestamp)?

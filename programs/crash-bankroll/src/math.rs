@@ -1,4 +1,6 @@
 use anchor_lang::prelude::Pubkey;
+
+use crate::state::RoundStatus;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
@@ -90,6 +92,23 @@ pub fn max_gross_payout_for_ratio(
         max_payout_ratio_bps as u64,
         BPS_SCALE_U128 as u64,
     )
+}
+
+/// Whether the authority may void a round without waiting out the grace period.
+///
+/// A round that was committed but never started has no timing to measure against, and a
+/// round that has already crashed is closed to further bets. Neither exposes player funds,
+/// so neither needs the grace period. That is what lets the authority reclaim a round the
+/// engine announced a crash point for but can never settle, such as a crash point the
+/// seed does not produce, instead of stalling every later round behind it for an hour.
+pub fn voidable_without_grace(status: &RoundStatus, start_timestamp: i64) -> bool {
+    match status {
+        // a waiting round has only ever run if it carries a start timestamp
+        RoundStatus::Waiting => start_timestamp <= 0,
+        RoundStatus::Crashed => true,
+        // active still takes bets, and settled or voided is not voidable at all
+        _ => false,
+    }
 }
 
 pub fn validate_profit_reserve(
@@ -465,6 +484,41 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_round_that_never_started_needs_no_grace() {
+        assert!(voidable_without_grace(&RoundStatus::Waiting, 0));
+        assert!(voidable_without_grace(&RoundStatus::Waiting, -1));
+    }
+
+    #[test]
+    fn a_waiting_round_that_carries_a_start_timestamp_still_waits() {
+        assert!(!voidable_without_grace(&RoundStatus::Waiting, 1_700_000_000));
+    }
+
+    #[test]
+    fn a_crashed_round_needs_no_grace_because_it_is_closed_to_bets() {
+        // this is what makes an unsettleable round cheap to reclaim
+        assert!(voidable_without_grace(&RoundStatus::Crashed, 0));
+        assert!(voidable_without_grace(
+            &RoundStatus::Crashed,
+            1_700_000_000
+        ));
+    }
+
+    #[test]
+    fn a_live_or_finished_round_always_waits() {
+        assert!(!voidable_without_grace(&RoundStatus::Active, 0));
+        assert!(!voidable_without_grace(
+            &RoundStatus::Active,
+            1_700_000_000
+        ));
+        assert!(!voidable_without_grace(
+            &RoundStatus::Settled,
+            1_700_000_000
+        ));
+        assert!(!voidable_without_grace(&RoundStatus::Voided, 1_700_000_000));
     }
 
     #[test]
