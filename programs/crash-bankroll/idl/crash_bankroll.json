@@ -332,6 +332,10 @@
         {
           "name": "round_id",
           "type": "u64"
+        },
+        {
+          "name": "crash_multiplier",
+          "type": "u32"
         }
       ]
     },
@@ -1127,10 +1131,18 @@
     },
     {
       "code": 6037,
-      "name": "VoidGracePeriodActive"
+      "name": "CashoutAboveCrash"
     },
     {
       "code": 6038,
+      "name": "CrashMultiplierMismatch"
+    },
+    {
+      "code": 6039,
+      "name": "VoidGracePeriodActive"
+    },
+    {
+      "code": 6040,
       "name": "VoidHasWagers"
     }
   ],

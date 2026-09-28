@@ -39,6 +39,8 @@ pub enum CrashBankrollError {
     InvalidTickSemantics,
     InvalidPayoutRatio,
     ActiveRoundInProgress,
+    CashoutAboveCrash,
+    CrashMultiplierMismatch,
     VoidGracePeriodActive,
     VoidHasWagers,
 }

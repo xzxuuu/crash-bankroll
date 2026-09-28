@@ -124,8 +124,9 @@ pub mod crash_bankroll {
     pub fn mark_crashed(
         ctx: Context<MarkCrashed>,
         round_id: u64,
+        crash_multiplier: u32,
     ) -> Result<()> {
-        instructions::game::mark_crashed(ctx, round_id)
+        instructions::game::mark_crashed(ctx, round_id, crash_multiplier)
     }
 
     pub fn initialize_round_timing(

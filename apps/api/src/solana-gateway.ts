@@ -362,7 +362,8 @@ export class SolanaGateway implements ChainGateway {
 
   public async markCrashed(input: ChainRoundCrash): Promise<ChainConfirmation> {
     const result = await this.invoke("markCrashed", [
-      toAnchorUint64(input.roundId)
+      toAnchorUint64(input.roundId),
+      toAnchorUint64(input.crashMultiplier)
     ], {
       authority: this.wallet?.publicKey,
       housePool: this.housePool,

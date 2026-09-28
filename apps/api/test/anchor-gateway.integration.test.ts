@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-import { deriveCrash, seedCommitment } from "@crash/shared";
+import { crashTimeMs, deriveCrash, seedCommitment, tickMultiplierUpperBound } from "@crash/shared";
 import {
   Connection,
   Keypair,
@@ -208,7 +208,7 @@ describeChain("solana gateway against a local validator", () => {
       }
 
       const roundId = 0;
-      const lifecycleChain = await createSmallSeedChain(8, seedChainTerminal());
+      const lifecycleChain = await createSmallSeedChain(16, seedChainTerminal());
       const serverSeed = lifecycleChain.get(roundId);
       const clientSeed = bytes(3);
       const commitment = await seedCommitment(serverSeed);
@@ -232,22 +232,31 @@ describeChain("solana gateway against a local validator", () => {
       const active = await gateway.getRoundState(roundId);
       expect(active?.status).toBe("active");
 
-      await gateway.markCrashed({ roundId, crashAt: 0, crashMultiplier: 100, outcomeDigest: new Uint8Array(32) });
-      await gateway.finalizeRound({
-        roundId,
-        revealedSeed: serverSeed,
-        commitment,
-        outcomeDigest: new Uint8Array(32),
-        crashMultiplier: 100
-      });
-      const settled = await gateway.getRoundState(roundId);
-      expect(settled?.status).toBe("settled");
+      // the announced crash point has to be the one the seed produces, so the real
+      // derivation is used rather than a placeholder
       const derivation = await deriveCrash({
         serverSeed,
         clientSeed,
         roundId,
         houseEdgeBps: bankroll.houseEdgeBps
       });
+      const outcomeDigest = new Uint8Array(32);
+      await gateway.markCrashed({
+        roundId,
+        crashAt: 0,
+        crashMultiplier: derivation.crashMultiplier,
+        outcomeDigest
+      });
+
+      await gateway.finalizeRound({
+        roundId,
+        revealedSeed: serverSeed,
+        commitment,
+        outcomeDigest,
+        crashMultiplier: derivation.crashMultiplier
+      });
+      const settled = await gateway.getRoundState(roundId);
+      expect(settled?.status).toBe("settled");
       expect(settled?.crashMultiplier).toBe(derivation.crashMultiplier);
     } finally {
       await gateway.close();
@@ -271,7 +280,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "8",
+      SEED_CHAIN_DEPTH: "16",
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -282,7 +291,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(8, seedChainTerminal());
+    const chain = await createSmallSeedChain(16, seedChainTerminal());
     const serverSeed = chain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 5);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
@@ -405,7 +414,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "8",
+      SEED_CHAIN_DEPTH: "16",
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -416,7 +425,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const intruder = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(8, seedChainTerminal());
+    const chain = await createSmallSeedChain(16, seedChainTerminal());
     const serverSeed = chain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 3);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
@@ -540,7 +549,7 @@ describeChain("solana gateway against a local validator", () => {
       expect(gross).toBeLessThanOrEqual(ceilingFor(widened));
 
       const secondRound = (await gateway.getBankrollState()).nextRoundId;
-      const secondChain = await createSmallSeedChain(8, seedChainTerminal());
+      const secondChain = await createSmallSeedChain(16, seedChainTerminal());
       const secondServerSeed = secondChain.get(secondRound);
       const secondClientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 17);
       const secondDerivation = await deriveCrash({
@@ -601,6 +610,281 @@ describeChain("solana gateway against a local validator", () => {
     }
   }, 300_000);
 
+  it("pays a cashout that arrives after the crash, but never above the outcome", async () => {
+    const terminalDir = mkdtempSync(join(tmpdir(), "crash-late-"));
+    const terminalPath = join(terminalDir, "terminal.json");
+    writeFileSync(terminalPath, JSON.stringify([...bytes(31)]));
+    const config = loadConfig({
+      CHAIN_MODE: "anchor",
+      NODE_ENV: "test",
+      SOLANA_RPC_URLS: required("CHAIN_E2E_RPC"),
+      SOLANA_IDL_PATH: "programs/crash-bankroll/idl/crash_bankroll.json",
+      SOLANA_PROGRAM_ID: required("CHAIN_E2E_PROGRAM_ID"),
+      SOLANA_HOUSE_POOL: required("CHAIN_E2E_HOUSE_POOL"),
+      SOLANA_LP_MINT: required("CHAIN_E2E_LP_MINT"),
+      RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
+      ...(process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR === undefined
+        ? {}
+        : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
+      SEED_TERMINAL_PATH: terminalPath,
+      SEED_CHAIN_DEPTH: "16",
+      HOUSE_EDGE_BPS: "500"
+    });
+    const gateway = new SolanaGateway({ config, logger: silentLogger });
+    await gateway.initialize();
+    const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+    const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
+    const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+    const authority = authorityKeypair();
+    const bettor = Keypair.generate();
+    const roundId = (await gateway.getBankrollState()).nextRoundId;
+    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const serverSeed = chain.get(roundId);
+    // The crash outcome sits in a narrow band above the target, and low enough that
+    // waiting for the tick bound to rise above the outcome takes seconds rather than
+    // minutes. That matters because the tick bound is checked first, so the crash cap
+    // can only be shown to bind once the bound is the more generous of the two.
+    // The player asked for 3x. The round crashed well below that, so the honest payout
+    // is the outcome itself and the cap is what stops them claiming more than the round
+    // produced. With a target below the crash the existing auto cashout guard would
+    // refuse first and the cap would never be reached.
+    const target = 300;
+    let clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 13);
+    let derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    for (let attempt = 0; attempt < 96; attempt += 1) {
+      const crash = derivation.crashMultiplier;
+      if (crash > 150 && crash <= 220) {
+        break;
+      }
+      clientSeed = Uint8Array.from({ length: 32 }, (_, index) => (index + attempt + 13) % 251);
+      derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    }
+    const bankrollVault = PublicKey.findProgramAddressSync(
+      [Buffer.from("house-vault"), housePool.toBuffer()],
+      programId
+    )[0];
+    const betAmount = 20_000_000;
+
+    try {
+      expect(derivation.crashMultiplier).toBeLessThan(target);
+      expect(derivation.crashMultiplier).toBeGreaterThan(150);
+      await connection.sendTransaction(
+        new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: authority.publicKey,
+            toPubkey: bettor.publicKey,
+            lamports: 400_000_000
+          })
+        ),
+        [authority]
+      );
+      await gateway.commitSeed({
+        roundId,
+        commitment: await seedCommitment(serverSeed),
+        clientCommitment: await seedCommitment(clientSeed),
+        clientSeed,
+        crashMultiplier: derivation.crashMultiplier,
+        houseEdgeBps: 500
+      });
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({ roundId, clientSeed, startAt: nowSeconds, crashAt: nowSeconds + 300 });
+      const startTimestampMs = nowSeconds * 1_000;
+
+      const bettorProgram = new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(bettor), { commitment: "confirmed" })
+      );
+      await methodsOf(bettorProgram)
+        .placeBet(new BN(roundId), new BN(betAmount), new BN(target))
+        .accountsStrict({
+          housePool,
+          round: roundPublicKey(programId, roundId),
+          player: bettor.publicKey,
+          userBet: betPublicKey(programId, roundId, bettor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId
+        })
+        .rpc();
+
+      await gateway.markCrashed({
+        roundId,
+        crashAt: nowSeconds + 120,
+        crashMultiplier: derivation.crashMultiplier,
+        outcomeDigest: derivation.digest
+      });
+      expect((await gateway.getRoundState(roundId))?.status).toBe("crashed");
+
+      // the elapsed in the proof has to be the round's real elapsed, not a guess
+      // wait until the elapsed puts the tick bound above the outcome, so the crash cap
+      // is what refuses a multiplier above it
+      const boundTarget = derivation.crashMultiplier + 1;
+      const waitFor = Math.ceil(crashTimeMs(boundTarget)) + 2_000;
+      const targetWaitMs = startTimestampMs + waitFor;
+      for (;;) {
+        const now = (await gateway.getChainNowMs?.()) ?? Date.now();
+        if (now >= targetWaitMs) {
+          break;
+        }
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 500));
+      }
+      const timing = await gateway.getRoundTiming(roundId);
+      if (timing === undefined) {
+        throw new Error("the round has no timing account, so a late cashout cannot be proved");
+      }
+      const chainNowMs = (await gateway.getChainNowMs?.()) ?? Date.now();
+      const elapsedMs = Math.max(0, Math.floor(chainNowMs - Number(timing.startTimestamp) * 1_000));
+      expect(tickMultiplierUpperBound(elapsedMs)).toBeGreaterThanOrEqual(boundTarget);
+
+      const bet = {
+        roundId,
+        player: bettor.publicKey.toBase58(),
+        betId: betPublicKey(programId, roundId, bettor.publicKey).toBase58(),
+        amount: BigInt(betAmount),
+        elapsedMs
+      };
+
+      // above the outcome is refused even though the round has crashed, and refused for
+      // that reason rather than by the auto cashout guard, which both pass
+      const greedy = Math.round(derivation.crashMultiplier * 1.1);
+      expect(greedy).toBeLessThanOrEqual(target);
+      let greedyError: string | undefined;
+      try {
+        await gateway.settleCashout({
+          ...bet,
+          multiplier: greedy,
+          payout: (BigInt(betAmount) * BigInt(greedy)) / 100n
+        });
+      } catch (error: unknown) {
+        greedyError = error instanceof Error ? error.message : String(error);
+      }
+      expect(greedyError ?? "no error").toContain("CashoutAboveCrash");
+
+      // the outcome itself is paid, which is the whole point of the grace. The chain's
+      // recorded value is the one that counts, and it must be what was derived here.
+      const roundAccount = (bettorProgram.account as unknown as {
+        gameRound: {
+          fetch(address: PublicKey, commitment: string): Promise<{ crashMultiplier: number }>;
+        };
+      }).gameRound;
+      const recorded = (
+        await roundAccount.fetch(roundPublicKey(programId, roundId), "confirmed")
+      ).crashMultiplier;
+      expect(recorded).toBe(derivation.crashMultiplier);
+      const outcome = recorded;
+      await gateway.settleCashout({
+        ...bet,
+        multiplier: outcome,
+        payout: (BigInt(betAmount) * BigInt(outcome)) / 100n
+      });
+      const claimed = await gateway.getBetState?.(roundId, bet.player);
+      expect(claimed?.claimed).toBe(true);
+      expect(claimed?.cashedOutMultiplier).toBe(outcome);
+      expect(claimed?.payout).toBe((BigInt(betAmount) * BigInt(outcome)) / 100n);
+
+      // and it cannot be taken twice
+      let repeatError: string | undefined;
+      try {
+        await gateway.settleCashout({
+          ...bet,
+          multiplier: outcome,
+          payout: (BigInt(betAmount) * BigInt(outcome)) / 100n
+        });
+      } catch (error: unknown) {
+        repeatError = error instanceof Error ? error.message : String(error);
+      }
+      expect(repeatError ?? "no error").toContain("BetAlreadyClaimed");
+
+
+      // finalizing still settles the accounting correctly with a late payout in it
+      const beforeFinalize = await gateway.getBankrollState();
+      expect(beforeFinalize.bankroll.activeWagerReserve).toBe(0n);
+      await gateway.finalizeRound({
+        roundId,
+        revealedSeed: serverSeed,
+        commitment: await seedCommitment(serverSeed),
+        outcomeDigest: derivation.digest,
+        crashMultiplier: derivation.crashMultiplier
+      });
+      const settled = await gateway.getRoundState(roundId);
+      expect(settled?.status).toBe("settled");
+      expect(settled?.totalPayout).toBe((BigInt(betAmount) * BigInt(outcome)) / 100n);
+      const afterFinalize = await gateway.getBankrollState();
+      expect(afterFinalize.bankroll.activeWagerReserve).toBe(0n);
+      expect(afterFinalize.bankroll.activeProfitReserve).toBe(0n);
+      expect(afterFinalize.vaultBalanceLamports).toBeGreaterThan(0n);
+
+      // a crash point the seed does not produce can never be settled, which is what
+      // makes the cap above meaningful rather than a promise
+      const liarRound = (await gateway.getBankrollState()).nextRoundId;
+      const liarChain = await createSmallSeedChain(16, seedChainTerminal());
+      const liarServerSeed = liarChain.get(liarRound);
+      const liarClientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 71);
+      const liarDerivation = await deriveCrash({
+        serverSeed: liarServerSeed,
+        clientSeed: liarClientSeed,
+        roundId: liarRound,
+        houseEdgeBps: 500
+      });
+      await gateway.commitSeed({
+        roundId: liarRound,
+        commitment: await seedCommitment(liarServerSeed),
+        clientCommitment: await seedCommitment(liarClientSeed),
+        clientSeed: liarClientSeed,
+        crashMultiplier: liarDerivation.crashMultiplier,
+        houseEdgeBps: 500
+      });
+      const liarStart = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({
+        roundId: liarRound,
+        clientSeed: liarClientSeed,
+        startAt: liarStart,
+        crashAt: liarStart + 300
+      });
+      const liarDigest = new Uint8Array(32).fill(5);
+      await gateway.markCrashed({
+        roundId: liarRound,
+        crashAt: liarStart + 300,
+        crashMultiplier: liarDerivation.crashMultiplier + 25,
+        outcomeDigest: liarDigest
+      });
+      let liarError: string | undefined;
+      try {
+        await gateway.finalizeRound({
+          roundId: liarRound,
+          revealedSeed: liarServerSeed,
+          commitment: await seedCommitment(liarServerSeed),
+          outcomeDigest: liarDigest,
+          crashMultiplier: liarDerivation.crashMultiplier
+        });
+      } catch (error: unknown) {
+        liarError = error instanceof Error ? error.message : String(error);
+      }
+      expect(liarError ?? "no error").toContain("CrashMultiplierMismatch");
+      // and the round is left for the operator rather than settled on a lie
+      expect((await gateway.getRoundState(liarRound))?.status).toBe("crashed");
+
+      // it can never be settled, but nobody bet on it, so the operator reclaims it
+      // immediately instead of leaving the pool waiting out a grace period
+      const authorityProgram = new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" })
+      );
+      await methodsOf(authorityProgram)
+        .voidRound(new BN(liarRound), [...liarServerSeed])
+        .accountsStrict({
+          authority: authorityKeypair().publicKey,
+          housePool,
+          round: roundPublicKey(programId, liarRound),
+          roundTiming: roundTimingPublicKey(programId, liarRound),
+          clock: SYSVAR_CLOCK_PUBKEY
+        })
+        .rpc();
+      expect((await gateway.getRoundState(liarRound))?.status).toBe("voided");
+    } finally {
+      await gateway.close();
+    }
+  }, 300_000);
+
   it("settles an unpaid auto cashout target at the crash outcome", async () => {
     const terminalDir = mkdtempSync(join(tmpdir(), "crash-settle-"));
     const terminalPath = join(terminalDir, "terminal.json");
@@ -618,7 +902,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "8",
+      SEED_CHAIN_DEPTH: "16",
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -629,7 +913,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(8, seedChainTerminal());
+    const chain = await createSmallSeedChain(16, seedChainTerminal());
     const serverSeed = chain.get(roundId);
     // find a client seed whose crash lands well above a realistic auto cashout target,
     // so the missed payout is clearly a loss rather than a break-even
@@ -735,7 +1019,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalFile(),
-      SEED_CHAIN_DEPTH: "8",
+      SEED_CHAIN_DEPTH: "16",
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -745,7 +1029,7 @@ describeChain("solana gateway against a local validator", () => {
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
     const houseEdgeBps = 500;
-    const sharedChain = await createSmallSeedChain(8, seedChainTerminal());
+    const sharedChain = await createSmallSeedChain(16, seedChainTerminal());
     const serverSeed = sharedChain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 61);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps });
@@ -1105,7 +1389,7 @@ describeChain("solana gateway against a local validator", () => {
       provider
     );
     try {
-      const chain = await createSmallSeedChain(8, seedChainTerminal());
+      const chain = await createSmallSeedChain(16, seedChainTerminal());
       const serverSeed = chain.get(roundId);
       const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 10);
       const derivation = await deriveCrash({

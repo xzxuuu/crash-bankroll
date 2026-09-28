@@ -244,7 +244,7 @@ pub struct MarkCrashed<'info> {
     pub round: Account<'info, GameRound>,
 }
 
-pub fn mark_crashed(ctx: Context<MarkCrashed>, round_id: u64) -> Result<()> {
+pub fn mark_crashed(ctx: Context<MarkCrashed>, round_id: u64, crash_multiplier: u32) -> Result<()> {
     require!(
         ctx.accounts.house_pool.has_active_round
             && ctx.accounts.house_pool.active_round_id == round_id,
@@ -258,7 +258,18 @@ pub fn mark_crashed(ctx: Context<MarkCrashed>, round_id: u64) -> Result<()> {
         ctx.accounts.round.round_id == round_id,
         CrashBankrollError::InvalidRoundId
     );
+    require!(
+        crash_multiplier >= crate::state::ONE_X,
+        CrashBankrollError::InvalidStatus
+    );
     ctx.accounts.round.status = RoundStatus::Crashed;
+    // The crash point is published here, not at commit, because publishing it earlier
+    // would hand the outcome to players while the round is still open. Once the round
+    // has crashed no further bets are accepted, so this is the point at which the
+    // outcome may become public, and it is what a cashout arriving after the crash is
+    // capped at. finalize recomputes the outcome from the seed and refuses to settle if
+    // this does not match, so the announced point cannot be used to overpay.
+    ctx.accounts.round.crash_multiplier = crash_multiplier;
 
     emit!(RoundCrashed { round_id });
 
@@ -352,8 +363,11 @@ pub fn void_round(ctx: Context<VoidRound>, round_id: u64, revealed_seed: [u8; 32
         CrashBankrollError::InvalidCommitment
     );
 
-    // a round that was committed but never started has no timing to measure against, so it
-    // is voidable without a grace period only while no player funds are exposed to it
+    // A round that was committed but never started has no timing to measure against, and
+    // a round that has already crashed is closed to further bets. Neither exposes player
+    // funds, so both are voidable without waiting out a grace period. This is what lets an
+    // operator reclaim a round the engine announced a crash point for but can never settle,
+    // such as a crash point the seed does not produce, without stalling the pool.
     let timing_data = ctx.accounts.round_timing.try_borrow_data()?;
     let start_timestamp = if timing_data.len() == 8 + RoundTiming::LEN {
         i64::from_le_bytes(
@@ -364,15 +378,16 @@ pub fn void_round(ctx: Context<VoidRound>, round_id: u64, revealed_seed: [u8; 32
     } else {
         0
     };
-    let never_started =
-        ctx.accounts.round.status == RoundStatus::Waiting && start_timestamp <= 0;
-    if never_started {
+    let closable_without_grace = (ctx.accounts.round.status == RoundStatus::Waiting
+        && start_timestamp <= 0)
+        || ctx.accounts.round.status == RoundStatus::Crashed;
+    if closable_without_grace {
         require!(
             ctx.accounts.round.total_wagered == 0 && ctx.accounts.round.total_cashed_staked == 0,
             CrashBankrollError::VoidHasWagers
         );
     }
-    let grace_ms = if never_started {
+    let grace_ms = if closable_without_grace {
         VOID_ROUND_GRACE_MS
     } else {
         void_grace_ms(ctx.accounts.clock.unix_timestamp, start_timestamp)?
@@ -487,6 +502,14 @@ pub fn finalize_round(
         &digest,
         ctx.accounts.house_pool.house_edge_bps,
     ))?;
+
+    // The crash point the engine announced has to be the one the seed produces. This
+    // is what makes a late cashout capped at that point meaningful, and it also means
+    // the engine cannot announce a crash other than the one it settles.
+    require!(
+        ctx.accounts.round.crash_multiplier == crash_multiplier,
+        CrashBankrollError::CrashMultiplierMismatch
+    );
 
     require!(
         ctx.accounts.round.total_cashed_staked <= ctx.accounts.round.total_wagered,

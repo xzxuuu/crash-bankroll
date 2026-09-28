@@ -129,8 +129,15 @@ pub fn settle_cashout(
             && ctx.accounts.house_pool.active_round_id == round_id,
         CrashBankrollError::ActiveRoundMismatch
     );
+    // A round that has crashed has a known, fixed outcome, so a payout that was in
+    // flight when it crashed can still be made. It is capped at the crash multiplier
+    // below, which means a late cashout is worth exactly what it would have been
+    // worth had it landed a moment earlier, and can never take more than the round
+    // paid out. Without this, a bet the engine happened not to see before the crash
+    // would be silently forfeited.
+    let crashed = ctx.accounts.round.status == RoundStatus::Crashed;
     require!(
-        ctx.accounts.round.status == RoundStatus::Active,
+        ctx.accounts.round.status == RoundStatus::Active || crashed,
         CrashBankrollError::RoundNotActive
     );
     require!(
@@ -211,6 +218,12 @@ pub fn settle_cashout(
         multiplier <= tick_upper_bound,
         CrashBankrollError::InvalidTickSemantics
     );
+    if crashed {
+        require!(
+            multiplier <= ctx.accounts.round.crash_multiplier,
+            CrashBankrollError::CashoutAboveCrash
+        );
+    }
 
     let payout = map_math_result(math::payout_lamports(
         ctx.accounts.user_bet.amount,
