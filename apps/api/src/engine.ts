@@ -1261,11 +1261,12 @@ export class CrashEngine {
     // caught up or waits for a clock nobody is advancing. On a manual clock the sweep
     // would give up instantly and write off a player the chain would have paid.
     const deadline = Date.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
-    // The in memory queue is not enough to decide who is owed. A bet that landed at the
-    // crash instant is ingested after the pre crash drain has already run, so it never
-    // reached the queue, and reporting the round as settled while that player is unpaid
-    // is a silent loss. The persisted bets are the record of what was actually taken, so
-    // the sweep works from those and treats the queue as a hint.
+    // Who is owed is decided from the chain, not from whatever the event stream happened
+    // to deliver. A bet can be on chain while its event is still in flight, and this sweep
+    // runs after the pre crash drain has already finished, so an event that lands late
+    // would otherwise leave a bet that is unpaid, unrecorded and invisible. The crash
+    // path already re-reads the round's events before deciding to crash, and this does the
+    // same again here, where it is the last chance to notice a player who is owed.
     const recorded = await this.persistence.listBets(roundId, POST_CRASH_CASHOUT_BET_SCAN);
     const owed = new Map<string, AutoCashoutTarget>();
     for (const bet of recorded) {
@@ -1287,6 +1288,24 @@ export class CrashEngine {
         owed.set(target.bet.id, target);
       }
     }
+    // Re-derived on every pass rather than snapshotted once, because a bet whose event
+    // arrives while the sweep is already paying someone else is on chain and owed just the
+    // same. Re-reading the round's events makes the sweep converge on the real set instead
+    // of depending on which events had landed by the time it started.
+    const refreshOwed = async (): Promise<Map<string, AutoCashoutTarget>> => {
+      await this.backfillRoundEvents(roundId);
+      await this.waitForBetIntakes();
+      for (const bet of await this.persistence.listBets(roundId, POST_CRASH_CASHOUT_BET_SCAN)) {
+        if (bet.autoCashout === undefined || bet.cashedOutMultiplier !== undefined) {
+          continue;
+        }
+        if (bet.autoCashout > crashMultiplier || owed.has(bet.id)) {
+          continue;
+        }
+        owed.set(bet.id, { bet: { ...bet }, autoCashout: bet.autoCashout });
+      }
+      return owed;
+    };
     const remaining = (): AutoCashoutTarget[] =>
       [...owed.values()].filter((target) => target.bet.cashedOutMultiplier === undefined);
 
@@ -1309,6 +1328,7 @@ export class CrashEngine {
 
     const attemptDeadline = this.clock.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
     for (let pass = 1; pass <= POST_CRASH_CASHOUT_PASSES; pass += 1) {
+      await refreshOwed();
       const due = remaining();
       if (due.length === 0) {
         return;
