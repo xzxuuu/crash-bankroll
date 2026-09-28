@@ -153,6 +153,10 @@ export class CrashEngine {
   private manualCashoutQueue: Promise<void> = Promise.resolve();
   private unsubscribeGateway: (() => void) | undefined;
   private nextRoundId = 0;
+  // the round this engine is in the middle of putting on chain, if any. The chain
+  // legitimately runs ahead of the round the engine has adopted while a round is being
+  // started, and that is not a round stranded by a crash.
+  private pendingRoundId: number | undefined;
   private round: RoundRecord | undefined;
   private serverSeed: Uint8Array | undefined;
   private clientSeed: Uint8Array | undefined;
@@ -440,7 +444,21 @@ export class CrashEngine {
     if (this.phase === "error") {
       problems.push("engine_phase_error");
     }
-    if (!chain.inSync) {
+    // An engine that has no round of its own is not serving, so a round live on chain is
+    // one it has yet to adopt rather than one stranded by a crash. Reporting that as a
+    // divergence points an operator at the void tooling for a routine restart, and the
+    // void tooling will happily destroy a live round with player funds in it. This is not
+    // only the window labelled starting: the engine marks itself running before it has
+    // prepared its first round, so it also applies to a fresh instance coming up.
+    const ownsNoRound =
+      this.round === undefined &&
+      this.phase !== "stopped" &&
+      this.phase !== "stopping" &&
+      this.phase !== "error";
+    if (ownsNoRound) {
+      // readiness still has to fail, because funds are in a round nobody is serving yet
+      problems.push("engine_starting");
+    } else if (!chain.inSync) {
       problems.push("chain_round_diverged");
     }
     if (state.vaultBalanceLamports < state.bankroll.activeProfitReserve) {
@@ -553,8 +571,15 @@ export class CrashEngine {
   public async getChainSync(): Promise<ChainSyncState> {
     const state = await this.gateway.getBankrollState();
     const round = this.round;
+    // A round the engine is in the middle of putting on chain is expected to be on chain
+    // before the engine has adopted it. Treating that as an unowned round reports a
+    // stranded round on every single round transition, and the answer an operator reaches
+    // for is to void a live round that has player funds in it.
+    const chainRoundIsBeingAdopted =
+      this.pendingRoundId !== undefined && state.activeRoundId === this.pendingRoundId;
     const chainHoldsUnownedRound =
       state.hasActiveRound &&
+      !chainRoundIsBeingAdopted &&
       (round === undefined || round.status === "settled" || state.activeRoundId !== round.roundId);
     const ownsCurrentRound =
       round !== undefined &&
@@ -782,6 +807,15 @@ export class CrashEngine {
       return;
     }
     const roundId = this.nextRoundId;
+    this.pendingRoundId = roundId;
+    try {
+      await this.prepareRoundFromSeed(roundId);
+    } finally {
+      this.pendingRoundId = undefined;
+    }
+  }
+
+  private async prepareRoundFromSeed(roundId: number): Promise<void> {
     const serverSeed = Uint8Array.from(this.seedChain.get(roundId));
     const clientSeed = Uint8Array.from(
       this.randomClientSeed === undefined

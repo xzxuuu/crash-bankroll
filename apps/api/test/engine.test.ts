@@ -785,7 +785,68 @@ describe("crash engine", () => {
       expect(diverged.inSync).toBe(false);
       expect(diverged.activeRoundId).toBe(7);
       expect(diverged.localRoundId).toBe(0);
+      // a round nobody owns is still reported, because that is the case where the void
+      // tooling is the right answer
+      expect(diverged.recoverable).toBe(true);
+      const status = await engine.getOperationalStatus();
+      expect(status.problems).toContain("chain_round_diverged");
+      expect(status.chain.recoverable).toBe(true);
     } finally {
+      await engine.close();
+    }
+  });
+
+  it("calls a starting engine starting rather than a round it does not own", async () => {
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const gateway = new MockGateway({ now: () => clock.now() });
+    // This is what a restart into a live round looks like: the chain is holding a round
+    // with player funds in it that this instance has not adopted yet.
+    const live = gateway.getBankrollState.bind(gateway);
+    gateway.getBankrollState = async () => ({
+      ...(await live()),
+      hasActiveRound: true,
+      activeRoundId: 7
+    });
+    const persistence = new MemoryPersistence();
+    let releaseStartup: (() => void) | undefined;
+    const held = new Promise<void>((resolveStartup) => {
+      releaseStartup = resolveStartup;
+    });
+    const originalInitialize = persistence.initialize.bind(persistence);
+    persistence.initialize = async () => {
+      await held;
+      await originalInitialize();
+    };
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => Uint8Array.from({ length: 32 }, () => 3),
+      uuid: () => `startup-${id++}`
+    });
+    const started = engine.start();
+    try {
+      const status = await engine.getOperationalStatus();
+      // the chain genuinely holds a round this instance has not adopted, and saying so
+      // points an operator at the void tooling for what is only a routine restart
+      expect(status.chain.inSync).toBe(false);
+      expect(status.chain.recoverable).toBe(true);
+      expect(status.problems).toContain("engine_starting");
+      expect(status.problems).not.toContain("chain_round_diverged");
+    } finally {
+      releaseStartup?.();
+      await started.catch(() => undefined);
       await engine.close();
     }
   });

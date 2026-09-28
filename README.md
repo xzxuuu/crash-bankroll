@@ -69,6 +69,19 @@ and the seed chain is preserved.
 grace and status before signing, supports `--dry-run`, and confirms by signature status
 rather than `signatureSubscribe` so it works against RPCs that do not serve pubsub.
 
+A crashed round that holds no wagers is voidable at once rather than after the grace
+period, because a round that is closed to further bets exposes no player funds. That is
+what makes an unsettleable round cheap to clear rather than a one hour stall.
+
+Only a round the engine genuinely does not own is reported as `chain_round_diverged`,
+and that is the signal that points an operator at the void tooling. The chain is
+legitimately one round ahead of the round the engine has adopted while a round is being
+started, and the engine marks itself running before it has prepared its first round, so
+both of those used to be reported as a stranded round on every round transition and every
+restart. A void at the wrong moment destroys a live round that has player funds in it, so
+an engine that has no round of its own yet reports `engine_starting` instead. Readiness
+still fails in that state, because a round with funds in it is not being served.
+
 ## The engine
 
 `apps/api` runs a single-leader engine that:
