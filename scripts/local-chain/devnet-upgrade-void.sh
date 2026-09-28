@@ -74,6 +74,7 @@ solana -u "$RPC" program deploy \
   --upgrade-authority "$DEPLOY_KEYPAIR" \
   --use-rpc \
   --commitment confirmed \
+  ${SKIP_FEATURE_VERIFY:+--skip-feature-verify} \
   $REPO/target/deploy/crash_bankroll.so > $DEPLOY_LOG 2>&1
 DEPLOY_STATUS=$?
 
@@ -85,7 +86,12 @@ if [ $DEPLOY_STATUS != "0" ]; then
   # fresh attempt allocates a new buffer, so close this one rather than stranding
   # it and stopping here.
   BUFFER=$(sed -n 's/^solana program close \([A-Za-z0-9]*\)$/\1/p' $DEPLOY_LOG | tail -1)
-  if [ -n "$BUFFER" ]; then
+  # KEEP_BUFFER leaves the buffer and its recovery phrase in place so the upload can
+  # be resumed or written in slower, individually paced steps
+  if [ -n "$BUFFER" ] && [ "${KEEP_BUFFER:-0}" = "1" ]; then
+    grep -aA 1 "seed phrase" $DEPLOY_LOG | tail -1 > $T/buffer-phrase.txt
+    echo "buffer $BUFFER kept; recovery phrase in $T/buffer-phrase.txt" >&2
+  elif [ -n "$BUFFER" ]; then
     echo "reclaiming the upload buffer $BUFFER" >&2
     solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" 2>&1 | tail -1 >&2
   else
