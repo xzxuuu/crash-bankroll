@@ -158,10 +158,16 @@ could read it would know when to cash out while the round was still open. It is
 published instead at the instant the round busts, which is the first moment it can be
 public without handing over the outcome mid round. Since the engine chooses that
 number, settlement recomputes the outcome from the seed and refuses to finalize if the
-two disagree, so the published point cannot be used to pay above the real one. The only
-harm a false announcement can do is stall a round that can never be settled, and a
-crashed round with no wagers exposes no player funds, so the authority can void it at
-once instead of waiting out the grace period.
+two disagree. That check is worth being precise about, because it is easy to overstate.
+It does not claw back a payout that was already made, and it is not what keeps the house
+solvent: a tick authority that announced a false point could already pay any target it
+liked while the round was live, and the engine holds that authority. What the check
+actually buys is that a round is never finalized on a lie, so a mismatch surfaces as an
+alarming, unsettleable round rather than quietly wrong books, and the payout ceiling in
+between is bounded by the tick proof the player already had to present. The only harm a
+false announcement adds is stalling a round, and a crashed round with no wagers exposes no
+player funds, so the authority can void it at once instead of waiting out the grace
+period.
 
 The engine sweeps the round's stored bets for anything still owed immediately before it
 settles. It works from the stored bets rather than the in memory cashout queue, because
