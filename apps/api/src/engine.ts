@@ -960,6 +960,12 @@ export class CrashEngine {
     const crashMultiplier = round.crashMultiplier ?? 100;
     this.crashDrainHoldUntil ??= this.clock.now() + this.config.CRASH_DRAIN_MAX_HOLD_MS;
     const task = (async (): Promise<void> => {
+      // A bet can land on chain in the same instant the crash fires. Once the round is
+      // no longer active the program refuses to pay it, so a bet the engine has not
+      // seen yet is money the player silently loses. Take one final look and let any
+      // intake it started finish before deciding to crash.
+      await this.enqueueStateOperation(() => this.backfillRoundEvents(roundId));
+      await this.waitForBetIntakes();
       await this.settleDueAutoCashoutsBeforeCrash(roundId, crashMultiplier);
       // The program only pays a cashout while the round is active, and the payout
       // bound grows with chain time, so waiting can only help a player who is owed
@@ -1991,6 +1997,16 @@ export class CrashEngine {
     this.settlementTasks.add(tracked);
     void tracked.then(() => this.settlementTasks.delete(tracked));
     return task;
+  }
+
+  private async waitForBetIntakes(): Promise<void> {
+    for (let round = 0; round < 16 && this.pendingBetIntakes.size > 0; round += 1) {
+      const pending = [...this.pendingBetIntakes.values()].flatMap((set) => [...set]);
+      if (pending.length === 0) {
+        return;
+      }
+      await Promise.allSettled(pending);
+    }
   }
 
   private async waitForSettlementTasks(): Promise<void> {

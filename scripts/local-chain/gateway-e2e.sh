@@ -200,6 +200,7 @@ AUTH=$T/fresh-authority.json
 failed=0
 run_phase test/anchor-gateway.integration.test.ts || failed=1
 run_phase test/engine-anchor.integration.test.ts || failed=1
+run_phase test/engine-realtime.integration.test.ts || failed=1
 restore || failed=1
 if [ "$failed" = "0" ]; then
   echo "both chain phases passed"
