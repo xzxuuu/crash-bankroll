@@ -120,9 +120,18 @@ throwaway validator, and restores the production program id on exit. It creates 
 work directory (`.chain-work/`, gitignored) and its own test program id, so it needs no
 setup. `CHAIN_E2E_REPO` and `CHAIN_E2E_WORKDIR` override the defaults.
 
-The gateway phase covers the round lifecycle, a tick proof that overpays, a withdrawal
-queued under a live round, the withdrawal lifecycle, and void recovery. The engine phase
-drives a whole round through the real gateway and program.
+The gateway phase covers the round lifecycle, a tick proof that overpays, the payout
+ratio, a withdrawal queued under a live round, the withdrawal lifecycle, and void
+recovery. Two engine phases follow: one injects a manual clock and scheduler to drive
+time deterministically, and one lets the engine use its real clock and real timers. The
+second exists because a manual clock is the wrong tool on anything but a local
+validator, and it is the only test that covers the engine the way production runs it.
+
+That real-clock test found a real loss. A bet can land on chain in the same instant the
+crash fires; if the engine has not seen it yet, the program refuses to pay once the
+round is no longer active, and the player's stake is forfeited with nothing logged. The
+crash path now takes a final look for the round's bets and lets any intake finish before
+crashing.
 
 ## Devnet
 
