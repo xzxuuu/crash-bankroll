@@ -137,11 +137,24 @@ to cover the buffer rent plus the programdata rent delta plus fees even though m
 is returned afterwards. If an upload fails part way, the script closes the buffer it left
 behind, because that account is holding the operator's whole deposit until it does.
 
-The release profile is tuned for size (`strip`, fat LTO, one codegen unit, `opt-level = "z"`,
-`panic = "abort"`). This is not only about rent: the loader refuses a programdata
-extension smaller than 10,240 bytes, so a program that grows by less than that cannot be
-uploaded over an existing deployment at all. Keeping the binary under the size already
-deployed is what makes upgrades possible.
+**Publishing a new binary is currently blocked, and the reason is the loader, not funding.**
+
+The default release build is 698,912 bytes. Every size reduction tried makes the binary
+unusable: `strip` removes the symbols the loader needs to resolve relocations, fat LTO
+produces several text sections, and even `opt-level = "s"` leaves relocations the loader
+rejects with "invalid referenced virtual address". So a loader-valid build is the full
+size, which is 20,803 bytes larger than the deployed programdata, and the loader refuses
+a programdata extension smaller than 10,240 bytes per transaction. An upgrade in place is
+therefore not possible for this program, and a new program id does not help: the same
+binary uploaded to a new id through a buffer is rejected by the devnet cluster's loader
+with the same relocation error, while an identical upload to a local validator succeeds
+through the identical path. The binary and the buffer contents were both verified
+byte-for-byte, so this is a property of that cluster's loader, not of the upload.
+
+What this means in practice: local validation is complete and runs against a real
+validator, but devnet cannot currently host a newer build. `set_max_payout_ratio` and the
+void recovery work are verified on chain locally and on the existing devnet deployment up
+to the point of uploading a new binary.
 
 `set_max_payout_ratio` is authority-only and bounded to 1..=5000 bps, and is refused while
 a round is live. The house edge stays immutable for the life of the pool because players

@@ -4,15 +4,16 @@ resolver = "2"
 
 [profile.release]
 overflow-checks = true
-# The loader only accepts a programdata extension of at least 10240 bytes per
-# transaction, so a binary that grows by less than that cannot be uploaded over
-# an existing deployment at all. Stripping also lowers the rent every operator
-# has to front for the upload buffer.
-strip = "symbols"
-lto = "fat"
-codegen-units = 1
-opt-level = "z"
-panic = "abort"
+# The release profile is left at the default optimisation on purpose. Every size
+# reduction tried breaks the binary for the loader: strip removes the symbols it
+# needs to resolve relocations, fat lto produces several text sections, and even
+# opt-level "s" leaves relocations the loader rejects with "invalid referenced
+# virtual address". A default build is 698912 bytes, so upgrading in place needs
+# programdata to grow by 20803 bytes, and the loader only accepts an extension of
+# at least 10240 bytes per transaction, which is less than that. In other words an
+# upgrade in place is not possible for this program, and a new program id is the
+# only way to publish a change. Raising MAX_PERMITTED_DATA_INCREASE is not an
+# option: the 10240 floor is enforced by the loader, not by the client.
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = [
