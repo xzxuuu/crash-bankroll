@@ -98,6 +98,8 @@ type UnpaidAutoCashout = {
 };
 const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
+const POST_CRASH_CASHOUT_PASSES = 3;
+const POST_CRASH_CASHOUT_BET_SCAN = 512;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
 
 export class EngineError extends Error {
@@ -1012,7 +1014,7 @@ export class CrashEngine {
           unpaid.add(target.bet.id);
           continue;
         }
-        const settled = await this.settleDueAutoCashoutBeforeCrash(target, deadline);
+        const settled = await this.settleDueAutoCashout(target, deadline);
         if (!settled) {
           unpaid.add(target.bet.id);
         }
@@ -1050,7 +1052,7 @@ export class CrashEngine {
     }
   }
 
-  private async settleDueAutoCashoutBeforeCrash(
+  private async settleDueAutoCashout(
     target: AutoCashoutTarget,
     deadline: number
   ): Promise<boolean> {
@@ -1173,7 +1175,121 @@ export class CrashEngine {
 
   private async finishSettlement(roundId: number): Promise<void> {
     await this.waitForSettlementTasks();
+    // A cashout that could not land before the crash can still be paid now, because the
+    // program caps a payout after the crash at the outcome instead of refusing it. This
+    // is the last moment that is true: finalize pays nothing and closes the round for
+    // good, so anything still unpaid at this point is a real loss for the player.
+    try {
+      // Deliberately not on the state queue. Paying a bet persists its settlement, which
+      // re-enters that queue, so running the sweep inside it would wait on a task that
+      // cannot start until the sweep returns.
+      await this.settleUnpaidAutoCashoutsAfterCrash(roundId);
+    } catch (error: unknown) {
+      this.logger.error(
+        { roundId, reason: error instanceof Error ? error.message : String(error) },
+        "the post crash cashout sweep failed, settling the round anyway"
+      );
+    }
     await this.enqueueStateOperation(() => this.finalizeSettledRound(roundId));
+  }
+
+  private async settleUnpaidAutoCashoutsAfterCrash(roundId: number): Promise<void> {
+    const round = this.round;
+    if (
+      round === undefined ||
+      round.roundId !== roundId ||
+      round.status !== "crashed" ||
+      this.serverSeed === undefined
+    ) {
+      return;
+    }
+    const crashMultiplier = round.crashMultiplier ?? 100;
+    const deadline = this.clock.now() + this.config.POST_CRASH_CASHOUT_DEADLINE_MS;
+    // The in memory queue is not enough to decide who is owed. A bet that landed at the
+    // crash instant is ingested after the pre crash drain has already run, so it never
+    // reached the queue, and reporting the round as settled while that player is unpaid
+    // is a silent loss. The persisted bets are the record of what was actually taken, so
+    // the sweep works from those and treats the queue as a hint.
+    const recorded = await this.persistence.listBets(roundId, POST_CRASH_CASHOUT_BET_SCAN);
+    const owed = new Map<string, AutoCashoutTarget>();
+    for (const bet of recorded) {
+      if (bet.autoCashout === undefined || bet.cashedOutMultiplier !== undefined) {
+        continue;
+      }
+      // only a target the round actually reached is owed, and the program refuses
+      // anything above the outcome, so a target above the crash stays unpaid
+      if (bet.autoCashout > crashMultiplier) {
+        continue;
+      }
+      owed.set(bet.id, { bet: { ...bet }, autoCashout: bet.autoCashout });
+    }
+    for (const target of this.autoCashoutQueues.get(roundId)?.values() ?? []) {
+      if (owed.has(target.bet.id) || target.bet.cashedOutMultiplier !== undefined) {
+        continue;
+      }
+      if (target.autoCashout <= crashMultiplier) {
+        owed.set(target.bet.id, target);
+      }
+    }
+    const remaining = (): AutoCashoutTarget[] =>
+      [...owed.values()].filter((target) => target.bet.cashedOutMultiplier === undefined);
+    for (let pass = 1; pass <= POST_CRASH_CASHOUT_PASSES; pass += 1) {
+      const due = remaining();
+      if (due.length === 0) {
+        return;
+      }
+      let progressed = false;
+      for (const target of due) {
+        if (this.clock.now() >= deadline) {
+          return;
+        }
+        let settled = false;
+        try {
+          settled = await this.settleDueAutoCashout(target, deadline);
+        } catch (error: unknown) {
+          // A payout that cannot be made must not hold the round open. Finalize pays
+          // nothing and the pool cannot move on until the round closes, so the sweep
+          // records what it could not pay and lets settlement carry on regardless.
+          this.lastAutoCashoutError.set(
+            target.bet.id,
+            error instanceof Error ? error.message : String(error)
+          );
+        }
+        if (!settled) {
+          // The sweep works from a stored copy of the bet, which can be behind the chain
+          // when the payout landed but the record did not. The chain is the authority on
+          // whether a player was paid, so a failure is only recorded as unpaid after the
+          // chain has been asked and said no.
+          const payout = payoutLamports(target.bet.amount, target.autoCashout);
+          const adopted = await this.reconcileSettlement(
+            roundId,
+            target.bet,
+            target.autoCashout,
+            payout
+          );
+          if (adopted !== undefined) {
+            settled = true;
+            owed.delete(target.bet.id);
+          }
+        }
+        if (settled) {
+          progressed = true;
+          continue;
+        }
+        const lastError = this.lastAutoCashoutError.get(target.bet.id);
+        this.recordUnpaidAutoCashout({
+          roundId,
+          player: target.bet.player,
+          betId: target.bet.id,
+          target,
+          writtenOff: false,
+          ...(lastError === undefined ? {} : { lastError })
+        });
+      }
+      if (!progressed) {
+        return;
+      }
+    }
   }
 
   private async finalizeSettledRound(roundId: number): Promise<void> {

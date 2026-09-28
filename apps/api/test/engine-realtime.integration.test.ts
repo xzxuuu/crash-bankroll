@@ -43,15 +43,16 @@ const required = (name: string): string => {
 
 const describeChain = process.env.CHAIN_E2E === "1" ? describe : describe.skip;
 
-const waitFor = async (
+const waitFor = async <T>(
   label: string,
-  read: () => Promise<boolean>,
+  read: () => Promise<T | undefined>,
   timeoutMs = 90_000
-): Promise<void> => {
+): Promise<T> => {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (await read()) {
-      return;
+    const value = await read();
+    if (value !== undefined && value !== false) {
+      return value;
     }
     if (Date.now() > deadline) {
       throw new Error(`timed out after ${timeoutMs}ms waiting for ${label}`);
@@ -234,28 +235,48 @@ describeChain("engine on a real clock", () => {
       const ingested = await persistence.getBet(
         betPublicKey(programId, roundId, player.publicKey).toBase58()
       );
+      const status = await engine.getOperationalStatus();
+      // the counts are part of the comparison so an unpaid player comes with a reason
       expect({
         engineErrors,
         reachedTarget,
         engineSawTheBet: ingested !== undefined,
         engineRecordedBets: (await persistence.getRound(roundId))?.totalBets ?? -1,
-        roundPaid: settledRound.paid
+        roundPaid: settledRound.paid,
+        unpaidCashouts: status.unpaidCashouts,
+        writtenOffCashouts: status.writtenOffCashouts
       }).toEqual({
         engineErrors: [],
         reachedTarget: true,
         engineSawTheBet: true,
         engineRecordedBets: 1,
-        roundPaid: true
+        roundPaid: true,
+        unpaidCashouts: [],
+        writtenOffCashouts: 0
       });
       expect(settledRound.paid).toBe(reachedTarget);
       expect(settledRound.payout).toBe(
         reachedTarget ? (betAmount * BigInt(target)) / 100n : 0n
       );
 
-      const status = await engine.getOperationalStatus();
-      expect(status.unpaidCashouts).toEqual([]);
-      expect(status.writtenOffCashouts).toBe(0);
-      expect(status.problems).toEqual([]);
+      // The engine counts a round commit before the chain confirms it, so sync converges
+      // a moment after settlement rather than instantly. What matters is that it does
+      // converge, and that it reports nothing wrong once it has.
+      const settledStatus = await waitFor("the engine to report a clean status", async () => {
+        const current = await engine.getOperationalStatus();
+        return current.problems.length === 0 ? current : undefined;
+      });
+      expect({
+        problems: settledStatus.problems,
+        inSync: settledStatus.chain.inSync,
+        unpaidCashouts: settledStatus.unpaidCashouts,
+        writtenOffCashouts: settledStatus.writtenOffCashouts
+      }).toEqual({
+        problems: [],
+        inSync: true,
+        unpaidCashouts: [],
+        writtenOffCashouts: 0
+      });
     } finally {
       await engine.close();
       await gateway.close();

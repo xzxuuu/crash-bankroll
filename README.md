@@ -128,10 +128,34 @@ second exists because a manual clock is the wrong tool on anything but a local
 validator, and it is the only test that covers the engine the way production runs it.
 
 That real-clock test found a real loss. A bet can land on chain in the same instant the
-crash fires; if the engine has not seen it yet, the program refuses to pay once the
-round is no longer active, and the player's stake is forfeited with nothing logged. The
-crash path now takes a final look for the round's bets and lets any intake finish before
-crashing.
+crash fires; if the engine has not seen it yet, the program would refuse to pay once the
+round is no longer active, and the player's stake would be forfeited with nothing
+logged. The crash path now takes a final look for the round's bets and lets any intake
+finish before crashing, and the program accepts a cashout that arrives after the crash
+for the case where that is still not enough.
+
+### Payouts after the crash
+
+Finalizing a round pays nothing, so a cashout that misses the window before settlement
+is gone for good. The program therefore accepts a cashout while the round is crashed, up
+to and including the crash point, and refuses anything above it.
+
+The crash point cannot be published when the round is committed, because a player who
+could read it would know when to cash out while the round was still open. It is
+published instead at the instant the round busts, which is the first moment it can be
+public without handing over the outcome mid round. Since the engine chooses that
+number, settlement recomputes the outcome from the seed and refuses to finalize if the
+two disagree, so the published point cannot be used to pay above the real one. The only
+harm a false announcement can do is stall a round that can never be settled, and a
+crashed round with no wagers exposes no player funds, so the authority can void it at
+once instead of waiting out the grace period.
+
+The engine sweeps the round's stored bets for anything still owed immediately before it
+settles. It works from the stored bets rather than the in memory cashout queue, because
+a bet that landed at the crash instant is ingested after the pre crash drain has already
+run and so never reached the queue. Before reporting a player unpaid it asks the chain,
+since a stored bet can lag a payout that actually landed, and it never lets a failed
+payout stop the round from closing.
 
 ## Devnet
 

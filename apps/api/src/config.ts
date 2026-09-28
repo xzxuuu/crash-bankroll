@@ -94,6 +94,7 @@ const environmentSchema = z
     ENGINE_LEASE_KEY: z.coerce.number().int().nonnegative().default(DEFAULT_ENGINE_LEASE_KEY),
     CHAIN_RETRY_ATTEMPTS: z.coerce.number().int().positive().max(10).default(3),
     PRE_CRASH_CASHOUT_DEADLINE_MS: z.coerce.number().int().min(0).default(15_000),
+    POST_CRASH_CASHOUT_DEADLINE_MS: z.coerce.number().int().min(0).default(20_000),
     CRASH_DRAIN_MAX_HOLD_MS: z.coerce.number().int().min(0).default(45_000),
     CRASH_DRAIN_RETRY_MS: z.coerce.number().int().min(1).default(2_000),
     CHAIN_BET_POLL_MS: z.coerce.number().int().positive().max(60_000).default(1_000),
