@@ -389,6 +389,36 @@
       ]
     },
     {
+      "name": "set_max_payout_ratio",
+      "discriminator": [
+        19,
+        100,
+        191,
+        53,
+        43,
+        198,
+        35,
+        185
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "house_pool",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "max_payout_ratio_bps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "set_pause",
       "discriminator": [
         63,
@@ -790,6 +820,19 @@
       ]
     },
     {
+      "name": "MaxPayoutRatioChanged",
+      "discriminator": [
+        179,
+        77,
+        23,
+        97,
+        158,
+        255,
+        3,
+        174
+      ]
+    },
+    {
       "name": "PauseChanged",
       "discriminator": [
         238,
@@ -1076,10 +1119,18 @@
     },
     {
       "code": 6035,
-      "name": "VoidGracePeriodActive"
+      "name": "InvalidPayoutRatio"
     },
     {
       "code": 6036,
+      "name": "ActiveRoundInProgress"
+    },
+    {
+      "code": 6037,
+      "name": "VoidGracePeriodActive"
+    },
+    {
+      "code": 6038,
       "name": "VoidHasWagers"
     }
   ],
@@ -1308,6 +1359,22 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MaxPayoutRatioChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "previous_bps",
+            "type": "u16"
+          },
+          {
+            "name": "bps",
+            "type": "u16"
           }
         ]
       }

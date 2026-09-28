@@ -24,6 +24,11 @@ import { SolanaGateway } from "../src/solana-gateway.js";
 import { confirmSignature } from "./support/confirmation.js";
 
 const enabled = process.env.CHAIN_E2E === "1";
+interface RatioProgram {
+  readonly setRatio: (bps: number) => Promise<string>;
+  readonly readRatio: () => Promise<number>;
+}
+
 const describeChain = enabled ? describe : describe.skip;
 
 const required = (name: string): string => {
@@ -379,6 +384,219 @@ describeChain("solana gateway against a local validator", () => {
       });
       expect((await gateway.getRoundState(roundId))?.status).toBe("settled");
     } finally {
+      await gateway.close();
+    }
+  }, 300_000);
+
+  it("widens the payout ratio so an ordinary bet fits a small pool", async () => {
+    const terminalDir = mkdtempSync(join(tmpdir(), "crash-ratio-"));
+    const terminalPath = join(terminalDir, "terminal.json");
+    writeFileSync(terminalPath, JSON.stringify([...bytes(23)]));
+    const config = loadConfig({
+      CHAIN_MODE: "anchor",
+      NODE_ENV: "test",
+      SOLANA_RPC_URLS: required("CHAIN_E2E_RPC"),
+      SOLANA_IDL_PATH: "programs/crash-bankroll/idl/crash_bankroll.json",
+      SOLANA_PROGRAM_ID: required("CHAIN_E2E_PROGRAM_ID"),
+      SOLANA_HOUSE_POOL: required("CHAIN_E2E_HOUSE_POOL"),
+      SOLANA_LP_MINT: required("CHAIN_E2E_LP_MINT"),
+      RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
+      ...(process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR === undefined
+        ? {}
+        : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
+      SEED_TERMINAL_PATH: terminalPath,
+      SEED_CHAIN_DEPTH: "8",
+      HOUSE_EDGE_BPS: "500"
+    });
+    const gateway = new SolanaGateway({ config, logger: silentLogger });
+    await gateway.initialize();
+    const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+    const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
+    const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+    const authority = authorityKeypair();
+    const intruder = Keypair.generate();
+    const roundId = (await gateway.getBankrollState()).nextRoundId;
+    const chain = await createSmallSeedChain(8, seedChainTerminal());
+    const serverSeed = chain.get(roundId);
+    const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 3);
+    const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    const bankrollVault = PublicKey.findProgramAddressSync(
+      [Buffer.from("house-vault"), housePool.toBuffer()],
+      programId
+    )[0];
+    const stake = await connection.getBalance(bankrollVault, "confirmed");
+    const betAmount = 10_000_000;
+    const target = 200;
+    const gross = (BigInt(betAmount) * BigInt(target)) / 100n;
+
+    const programFor = (wallet: Keypair) =>
+      new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(wallet), { commitment: "confirmed" })
+      );
+
+    const ratioProgramFor = (wallet: Keypair): RatioProgram => {
+      const program = programFor(wallet);
+      return {
+        setRatio: async (bps: number) =>
+          (program as unknown as {
+            methods: {
+              setMaxPayoutRatio: (value: BN) => {
+                accountsStrict: (accounts: Readonly<Record<string, PublicKey>>) => {
+                  rpc: () => Promise<string>;
+                };
+              };
+            };
+          }).methods
+            .setMaxPayoutRatio(new BN(bps))
+            .accountsStrict({ authority: wallet.publicKey, housePool })
+            .rpc(),
+        readRatio: async () => {
+          const accounts = program.account as unknown as {
+            housePool: {
+              fetch(address: PublicKey, commitment: string): Promise<{ maxPayoutRatioBps: number }>;
+            };
+          };
+          const pool = await accounts.housePool.fetch(housePool, "confirmed");
+          return Number(pool.maxPayoutRatioBps);
+        }
+      };
+    };
+
+    const authorityRatio = ratioProgramFor(authority);
+    const intruderRatio = ratioProgramFor(intruder);
+    const restoreRatio = await authorityRatio.readRatio();
+
+    try {
+      // tighten the cap until this bet does not fit, whatever the pool size
+      const ceilingFor = (bps: number) => (BigInt(stake) * BigInt(bps)) / 10_000n;
+      const tooTight = Math.max(
+        1,
+        Number((gross * 10_000n) / BigInt(stake)) - 1
+      );
+      await authorityRatio.setRatio(tooTight);
+      expect(gross).toBeGreaterThan(ceilingFor(tooTight));
+
+      await connection.sendTransaction(
+        new Transaction().add(
+          SystemProgram.transfer({
+            fromPubkey: authority.publicKey,
+            toPubkey: intruder.publicKey,
+            lamports: 400_000_000
+          })
+        ),
+        [authority]
+      );
+      await gateway.commitSeed({
+        roundId,
+        commitment: await seedCommitment(serverSeed),
+        clientCommitment: await seedCommitment(clientSeed),
+        clientSeed,
+        crashMultiplier: derivation.crashMultiplier,
+        houseEdgeBps: 500
+      });
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({ roundId, clientSeed, startAt: nowSeconds, crashAt: nowSeconds + 60 });
+
+      const placeBet = async () =>
+        methodsOf(programFor(intruder))
+          .placeBet(new BN(roundId), new BN(betAmount), new BN(target))
+          .accountsStrict({
+            housePool,
+            round: roundPublicKey(programId, roundId),
+            player: intruder.publicKey,
+            userBet: betPublicKey(programId, roundId, intruder.publicKey),
+            bankrollVault,
+            systemProgram: SystemProgram.programId
+          })
+          .rpc();
+
+      // the cap refuses the bet while it is this tight
+      await expect(placeBet()).rejects.toThrow();
+
+      // a live round cannot have its terms changed underneath a player
+      await expect(authorityRatio.setRatio(tooTight + 500)).rejects.toThrow();
+      expect(await authorityRatio.readRatio()).toBe(tooTight);
+
+      await gateway.markCrashed({
+        roundId,
+        crashAt: nowSeconds + 60,
+        crashMultiplier: derivation.crashMultiplier,
+        outcomeDigest: derivation.digest
+      });
+      await gateway.finalizeRound({
+        roundId,
+        revealedSeed: serverSeed,
+        commitment: await seedCommitment(serverSeed),
+        outcomeDigest: derivation.digest,
+        crashMultiplier: derivation.crashMultiplier
+      });
+
+      // once the round has resolved the authority can widen it, and that is what
+      // makes an ordinary bet possible at all
+      await authorityRatio.setRatio(tooTight + 500);
+      const widened = await authorityRatio.readRatio();
+      expect(widened).toBe(tooTight + 500);
+      expect(gross).toBeLessThanOrEqual(ceilingFor(widened));
+
+      const secondRound = (await gateway.getBankrollState()).nextRoundId;
+      const secondChain = await createSmallSeedChain(8, seedChainTerminal());
+      const secondServerSeed = secondChain.get(secondRound);
+      const secondClientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 17);
+      const secondDerivation = await deriveCrash({
+        serverSeed: secondServerSeed,
+        clientSeed: secondClientSeed,
+        roundId: secondRound,
+        houseEdgeBps: 500
+      });
+      await gateway.commitSeed({
+        roundId: secondRound,
+        commitment: await seedCommitment(secondServerSeed),
+        clientCommitment: await seedCommitment(secondClientSeed),
+        clientSeed: secondClientSeed,
+        crashMultiplier: secondDerivation.crashMultiplier,
+        houseEdgeBps: 500
+      });
+      const secondNow = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({
+        roundId: secondRound,
+        clientSeed: secondClientSeed,
+        startAt: secondNow,
+        crashAt: secondNow + 60
+      });
+      await methodsOf(programFor(intruder))
+        .placeBet(new BN(secondRound), new BN(betAmount), new BN(target))
+        .accountsStrict({
+          housePool,
+          round: roundPublicKey(programId, secondRound),
+          player: intruder.publicKey,
+          userBet: betPublicKey(programId, secondRound, intruder.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId
+        })
+        .rpc();
+
+      // nor can anyone but the authority
+      await expect(intruderRatio.setRatio(500)).rejects.toThrow();
+
+      await gateway.markCrashed({
+        roundId: secondRound,
+        crashAt: secondNow + 60,
+        crashMultiplier: secondDerivation.crashMultiplier,
+        outcomeDigest: secondDerivation.digest
+      });
+      await gateway.finalizeRound({
+        roundId: secondRound,
+        revealedSeed: secondServerSeed,
+        commitment: await seedCommitment(secondServerSeed),
+        outcomeDigest: secondDerivation.digest,
+        crashMultiplier: secondDerivation.crashMultiplier
+      });
+    } finally {
+      const afterSettle = await authorityRatio.readRatio();
+      if (afterSettle !== restoreRatio) {
+        await authorityRatio.setRatio(restoreRatio).catch(() => undefined);
+      }
       await gateway.close();
     }
   }, 300_000);

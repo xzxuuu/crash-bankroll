@@ -22,7 +22,7 @@ pub use instructions::cashout::SettleCashout;
 pub use instructions::game::{
     CommitGameRound, FinalizeRound, InitializeRoundTiming, MarkCrashed, StartRound, VoidRound,
 };
-pub use instructions::pause::{SetPause, SetUnbondingPeriod};
+pub use instructions::pause::{SetMaxPayoutRatio, SetPause, SetUnbondingPeriod};
 pub use instructions::pool::InitializeHousePool;
 pub use instructions::withdrawal::{ClaimWithdrawal, WithdrawBankroll};
 
@@ -35,6 +35,7 @@ pub(crate) use instructions::game::__client_accounts_initialize_round_timing;
 pub(crate) use instructions::game::__client_accounts_mark_crashed;
 pub(crate) use instructions::game::__client_accounts_start_round;
 pub(crate) use instructions::game::__client_accounts_void_round;
+pub(crate) use instructions::pause::__client_accounts_set_max_payout_ratio;
 pub(crate) use instructions::pause::__client_accounts_set_pause;
 pub(crate) use instructions::pause::__client_accounts_set_unbonding_period;
 pub(crate) use instructions::pool::__client_accounts_initialize_house_pool;
@@ -162,5 +163,12 @@ pub mod crash_bankroll {
         unbonding_seconds: i64,
     ) -> Result<()> {
         instructions::pause::set_unbonding_period(ctx, unbonding_seconds)
+    }
+
+    pub fn set_max_payout_ratio(
+        ctx: Context<SetMaxPayoutRatio>,
+        max_payout_ratio_bps: u16,
+    ) -> Result<()> {
+        instructions::pause::set_max_payout_ratio(ctx, max_payout_ratio_bps)
     }
 }

@@ -98,6 +98,12 @@ pub struct PauseChanged {
 }
 
 #[event]
+pub struct MaxPayoutRatioChanged {
+    pub previous_bps: u16,
+    pub bps: u16,
+}
+
+#[event]
 pub struct UnbondingPeriodChanged {
     pub previous_unbonding_seconds: i64,
     pub unbonding_seconds: i64,

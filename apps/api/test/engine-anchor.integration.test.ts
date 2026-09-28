@@ -590,7 +590,11 @@ const betPublicKey = (programId: PublicKey, roundId: number, player: PublicKey):
     programId
   )[0];
 
-const waitUntil = async (predicate: () => boolean, timeoutMs = 60_000): Promise<void> => {
+// a public cluster has real slot latency and rate limits, so the waits that poll for
+// on chain state are configurable rather than tuned for a local validator
+const stateWaitMs = Number(process.env.CHAIN_E2E_STATE_WAIT_MS ?? 60_000);
+
+const waitUntil = async (predicate: () => boolean, timeoutMs = stateWaitMs): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) {
