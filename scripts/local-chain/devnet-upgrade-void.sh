@@ -9,7 +9,8 @@ T=${CHAIN_E2E_WORKDIR:-$REPO/.chain-work}
 mkdir -p $T
 PROGRAM_ID=${DEVNET_PROGRAM_ID:-6Ab6Wfh1A7cYady1Lqn8f3arKxtHQZfjaK5FqrHEWbcA}
 DEPLOY_KEYPAIR=${DEVNET_DEPLOY_KEYPAIR:-$T/devnet-deploy-keypair.json}
-VOID_ROUND_ID=1
+VOID_ROUND_ID=${VOID_ROUND_ID:-1}
+SKIP_VOID=${SKIP_VOID:-0}
 set -a
 source $T/devnet-rpc.env
 set +a
@@ -84,6 +85,10 @@ seeds[23] = root;
 for (let i = 22; i >= 0; i -= 1) seeds[i] = createHash('sha256').update(seeds[i + 1]).digest();
 console.log(JSON.stringify([...seeds[$VOID_ROUND_ID]]));
 ")
+if [ "$SKIP_VOID" = "1" ]; then
+  echo "skipping the void step"
+  exit 0
+fi
 cp $T/void-round.mjs $REPO/void-round.local.mjs
 E2E_ROUND_ID=$VOID_ROUND_ID E2E_PROGRAM_ID=$PROGRAM_ID E2E_SEED_JSON="$SEED_JSON" E2E_RPC_URL="$RPC" \
 E2E_DEPLOY_KEYPAIR=$DEPLOY_KEYPAIR node $REPO/void-round.local.mjs
