@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createSmallSeedChain } from "../src/seed-chain.js";
-import { awaitSignatureConfirmation } from "../src/transaction-confirmation.js";
+import { confirmSignature } from "./support/confirmation.js";
 import {
   Connection,
   Keypair,
@@ -505,7 +505,9 @@ interface PlaceBetMethods {
     autoCashout: BN
   ) => {
     accountsStrict: (accounts: Readonly<Record<string, PublicKey>>) => {
-      signers: (signers: readonly Keypair[]) => { rpc: () => Promise<string> };
+      signers: (signers: readonly Keypair[]) => {
+        transaction: () => Promise<Transaction>;
+      };
     };
   };
 }
@@ -526,37 +528,7 @@ const fundPlayer = async (
     ),
     [authority]
   );
-  // hosted devnet rpcs routinely need longer than the 30 second default, and a
-  // timeout there says nothing about whether the transfer landed
-  const outcome = await awaitSignatureConfirmation({
-    fetchStatus: async (candidate) => {
-      const { value } = await connection.getSignatureStatuses([candidate], {
-        searchTransactionHistory: true
-      });
-      const status = value[0] ?? null;
-      return status === null
-        ? null
-        : { err: status.err, confirmationStatus: status.confirmationStatus };
-    },
-    signature,
-    target: "confirmed",
-    deadlineMs: Date.now() + 120_000,
-    now: () => Date.now(),
-    sleep: async (milliseconds) => {
-      await new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
-    },
-    pollIntervalMs: 2_000
-  });
-  if (outcome.outcome === "failed") {
-    throw new Error(
-      `Failed to fund the test player: ${JSON.stringify(outcome.status === null ? null : outcome.status.err)}`
-    );
-  }
-  if (outcome.outcome === "unknown") {
-    throw new Error(
-      `Test player funding was not confirmed in time (${signature}); check the signature before retrying`
-    );
-  }
+  await confirmSignature(connection, signature);
 };
 
 const placeRealBet = async (input: {
@@ -573,7 +545,9 @@ const placeRealBet = async (input: {
     commitment: "confirmed"
   });
   const program = new Program({ ...input.idl, address: input.programId.toBase58() }, provider);
-  await (program.methods as unknown as PlaceBetMethods)
+  // Anchor's rpc() confirms through web3's 30 second default, which is not enough
+  // for a hosted devnet rpc and says nothing about whether the bet landed
+  const transaction = await (program.methods as unknown as PlaceBetMethods)
     .placeBet(new BN(input.roundId), new BN(input.amountLamports), new BN(input.autoCashout))
     .accountsStrict({
       housePool: input.housePool,
@@ -584,7 +558,14 @@ const placeRealBet = async (input: {
       systemProgram: SystemProgram.programId
     })
     .signers([input.player])
-    .rpc();
+    .transaction();
+  transaction.feePayer = input.player.publicKey;
+  transaction.recentBlockhash = (await input.connection.getLatestBlockhash("confirmed")).blockhash;
+  transaction.sign(input.player);
+  const signature = await input.connection.sendRawTransaction(transaction.serialize(), {
+    preflightCommitment: "confirmed"
+  });
+  await confirmSignature(input.connection, signature);
 };
 
 const roundPublicKey = (programId: PublicKey, roundId: number): PublicKey =>

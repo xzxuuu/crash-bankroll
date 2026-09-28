@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { createSmallSeedChain } from "../src/seed-chain.js";
 import { SolanaGateway } from "../src/solana-gateway.js";
+import { confirmSignature } from "./support/confirmation.js";
 
 const enabled = process.env.CHAIN_E2E === "1";
 const describeChain = enabled ? describe : describe.skip;
@@ -548,13 +549,7 @@ describeChain("solana gateway against a local validator", () => {
         ),
         [authority]
       );
-      const confirmation = await connection.confirmTransaction(
-        { signature, ...(await connection.getLatestBlockhash()) },
-        "confirmed"
-      );
-      if (confirmation.value.err !== null) {
-        throw new Error("Failed to fund an interleaving test account");
-      }
+      await confirmSignature(connection, signature);
     };
     const depositFor = async (wallet: Keypair, lamports: number): Promise<void> => {
       await fund(wallet.publicKey, 900_000_000);
@@ -752,14 +747,7 @@ describeChain("solana gateway against a local validator", () => {
         new Transaction().add(SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports })),
         [authority]
       );
-      const blockhash = await connection.getLatestBlockhash();
-      const confirmation = await connection.confirmTransaction(
-        { signature, ...blockhash },
-        "confirmed"
-      );
-      if (confirmation.value.err !== null) {
-        throw new Error("Failed to fund the withdrawal test player");
-      }
+      await confirmSignature(connection, signature);
     };
 
     try {
