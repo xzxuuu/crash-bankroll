@@ -94,6 +94,18 @@ const fail = (reason, detail) => {
   process.exit(1);
 };
 
+const describeRejectedTransaction = (error) => {
+  const logs = error && typeof error === "object" && Array.isArray(error.logs) ? error.logs : [];
+  if (logs.some((line) => String(line).includes("VoidGracePeriodActive"))) {
+    return "the void grace period has not elapsed yet";
+  }
+  if (logs.some((line) => String(line).includes("VoidHasWagers"))) {
+    return "the round holds wagers and cannot be voided";
+  }
+  const named = logs.find((line) => String(line).includes("Error Message:"));
+  return `the chain rejected the void: ${String(named ?? (error instanceof Error ? error.message : error))}`;
+};
+
 const confirmByStatus = async (connection, signature, blockhash) => {
   const deadline = Date.now() + 90_000;
   for (;;) {
@@ -123,6 +135,15 @@ const confirmByStatus = async (connection, signature, blockhash) => {
     }
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
+};
+
+const chainNowSeconds = async (connection) => {
+  const slot = await connection.getSlot("confirmed");
+  const blockTime = await connection.getBlockTime(slot);
+  if (blockTime === null || blockTime === undefined) {
+    throw new Error("could not read chain time for the void grace check");
+  }
+  return blockTime;
 };
 
 const main = async () => {
@@ -210,11 +231,26 @@ const main = async () => {
     .fetch(roundTiming, "confirmed")
     .catch(() => undefined);
   const hasTiming = timing !== undefined && Number(timing.startTimestamp) > 0;
-  const neverStarted = status === "waiting" && BigInt(roundState.totalWagered) === 0n;
+  const neverStarted =
+    status === "waiting" &&
+    BigInt(roundState.totalWagered) === 0n &&
+    BigInt(roundState.totalCashedStaked ?? 0) === 0n;
+  if (!hasTiming && !neverStarted) {
+    // A transient read failure used to look like a round with no timing, which
+    // skipped the grace check and sent a void the program was bound to reject.
+    fail(
+      "could not read the round timing account, so the grace period cannot be verified",
+      "refusing to void a started round without checking the grace, retry the read"
+    );
+  }
   let voidableAt;
   if (hasTiming) {
+    // The program measures the grace against the chain clock, so the check has to
+    // as well. Using the operator's own clock refuses a legitimate void when the
+    // machine is behind, and sends a doomed transaction when it is ahead.
+    const chainSeconds = await chainNowSeconds(connection);
     const startSeconds = Number(timing.startTimestamp);
-    const elapsedSeconds = Math.floor(Date.now() / 1_000) - startSeconds;
+    const elapsedSeconds = chainSeconds - startSeconds;
     voidableAt = startSeconds + graceSeconds;
     if (elapsedSeconds < graceSeconds) {
       const remainingSeconds = graceSeconds - elapsedSeconds;
@@ -294,9 +330,14 @@ const main = async () => {
   transaction.feePayer = authority.publicKey;
   transaction.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
   transaction.sign(authority);
-  const signature = await connection.sendRawTransaction(transaction.serialize(), {
-    preflightCommitment: "confirmed"
-  });
+  let signature;
+  try {
+    signature = await connection.sendRawTransaction(transaction.serialize(), {
+      preflightCommitment: "confirmed"
+    });
+  } catch (error) {
+    throw new Error(describeRejectedTransaction(error));
+  }
   await confirmByStatus(connection, signature, transaction.recentBlockhash);
   console.log(`\nvoided in transaction ${signature}`);
 };
