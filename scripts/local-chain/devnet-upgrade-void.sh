@@ -76,15 +76,20 @@ solana -u "$RPC" program deploy \
   --commitment confirmed \
   $REPO/target/deploy/crash_bankroll.so > $DEPLOY_LOG 2>&1
 DEPLOY_STATUS=$?
+
 if [ $DEPLOY_STATUS != "0" ]; then
-  # A failed upload leaves a rent exempt buffer account holding the whole binary,
-  # which is the operator's deposit. Reclaim it before reporting the failure.
-  BUFFER=$(sed -n 's/^solana program close \([A-Za-z0-9]*\)$/\1/p' $DEPLOY_LOG | tail -1)
   echo "deploy failed:" >&2
-  tail -4 $DEPLOY_LOG >&2
+  tail -3 $DEPLOY_LOG >&2
+  # A failed upload leaves a rent exempt buffer holding the operator's whole
+  # deposit. Retrying with the recovered buffer signer does not help, because a
+  # fresh attempt allocates a new buffer, so close this one rather than stranding
+  # it and stopping here.
+  BUFFER=$(sed -n 's/^solana program close \([A-Za-z0-9]*\)$/\1/p' $DEPLOY_LOG | tail -1)
   if [ -n "$BUFFER" ]; then
     echo "reclaiming the upload buffer $BUFFER" >&2
-    solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" 2>&1 | tail -2 >&2
+    solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" 2>&1 | tail -1 >&2
+  else
+    echo "no buffer was left behind, so there is nothing to reclaim" >&2
   fi
   echo "balance after the failed attempt: $(solana -u "$RPC" balance $(solana-keygen pubkey $DEPLOY_KEYPAIR) 2>/dev/null | awk '{print $1}') SOL" >&2
   exit 1
