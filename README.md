@@ -95,9 +95,12 @@ rather than `signatureSubscribe` so it works against RPCs that do not serve pubs
   cannot pay twice, and any retry checks the chain first so it adopts a payout the
   previous attempt already made.
 
-`GET /ready` reflects invariants and divergence only. Backlog such as a due cashout
-waiting for the crash is informational; blocking readiness on it would take the service
-out of rotation during normal play.
+`GET /ready` reflects invariants, divergence, and money that can still be acted on.
+Backlog such as a cashout waiting for the crash is informational, and a cashout that has
+already been written off is reported but never gates readiness, because finalizing the
+round made it unretryable: leaving it in the readiness set would take the service out of
+rotation permanently over an event that can never be resolved. Blocking readiness on
+either of those would mean a permanently unready service.
 
 ## Testing
 

@@ -890,6 +890,24 @@ describe("crash engine", () => {
       expect(unpaid.unpaidCashouts[0]?.lastError).toBeDefined();
       expect(unpaid.problems).toContain("unpaid_cashouts");
       expect((await persistence.getBet(bet))?.claimed).toBe(false);
+
+      // finalization is what writes the entry off, and the mock gateway cannot
+      // finalize here, so the flag is set directly to pin the contract: an
+      // irreversible loss stays reported but never keeps the service unready
+      const recorded = (
+        engine as unknown as {
+          unpaidAutoCashouts: Map<string, { writtenOff: boolean }>;
+        }
+      ).unpaidAutoCashouts;
+      for (const entry of recorded.values()) {
+        entry.writtenOff = true;
+      }
+      const writtenOff = await engine.getOperationalStatus();
+      expect(writtenOff.writtenOffCashouts).toBe(1);
+      expect(writtenOff.unpaidCashouts).toHaveLength(1);
+      expect(writtenOff.unpaidCashouts[0]?.writtenOff).toBe(true);
+      expect(writtenOff.problems).not.toContain("unpaid_cashouts");
+      expect(writtenOff.problems).toEqual([]);
     } finally {
       await engine.close();
     }

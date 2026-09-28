@@ -456,7 +456,11 @@ export class CrashEngine {
     if (settlementDue && this.pendingDueCashouts() > 0) {
       problems.push("due_cashouts_pending");
     }
-    if (this.unpaidAutoCashouts.size > 0) {
+    // Only a cashout that is still being retried means the engine can act on it.
+    // Once the round is finalized the payout is gone for good, and leaving that in
+    // the readiness set would take the service out of rotation permanently over an
+    // event that can never be retried. It stays visible as writtenOffCashouts.
+    if (this.pendingUnpaidAutoCashoutCount() > 0) {
       problems.push("unpaid_cashouts");
     }
     return {
