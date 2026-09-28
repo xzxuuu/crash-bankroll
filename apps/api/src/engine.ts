@@ -11,6 +11,7 @@ import {
   MAX_MULTIPLIER,
   payoutLamports,
   seedCommitment,
+  tickMultiplierUpperBound,
   type BankrollState,
   type CashoutRequest,
   type LiveBet,
@@ -133,6 +134,8 @@ export class CrashEngine {
   // and are surfaced in the operational status rather than only in a log line.
   private readonly unpaidAutoCashouts = new Map<string, UnpaidAutoCashout>();
   private readonly lastAutoCashoutError = new Map<string, string>();
+  private crashDrainHoldUntil: number | undefined;
+  private crashDrainRetryHandle: ReturnType<Scheduler["setTimeout"]> | undefined;
   private crashDrainScheduled = false;
   private betPollHandle: TimerHandle | undefined;
   private readonly autoCashoutAttempted = new Set<string>();
@@ -886,6 +889,23 @@ export class CrashEngine {
     this.scheduleActiveTick();
   }
 
+  private scheduleCrashDrainRetry(): void {
+    if (this.crashDrainRetryHandle !== undefined) {
+      return;
+    }
+    this.crashDrainRetryHandle = this.scheduler.setTimeout(() => {
+      this.crashDrainRetryHandle = undefined;
+      void this.crashWithSettlementDrain();
+    }, this.config.CRASH_DRAIN_RETRY_MS);
+  }
+
+  private clearCrashDrainRetry(): void {
+    if (this.crashDrainRetryHandle !== undefined) {
+      this.scheduler.clearTimeout(this.crashDrainRetryHandle);
+      this.crashDrainRetryHandle = undefined;
+    }
+  }
+
   private scheduleActiveTick(): void {
     if (this.phase !== "active" || this.round === undefined) {
       return;
@@ -934,8 +954,22 @@ export class CrashEngine {
     this.crashDrainScheduled = true;
     const roundId = round.roundId;
     const crashMultiplier = round.crashMultiplier ?? 100;
+    this.crashDrainHoldUntil ??= this.clock.now() + this.config.CRASH_DRAIN_MAX_HOLD_MS;
     const task = (async (): Promise<void> => {
       await this.settleDueAutoCashoutsBeforeCrash(roundId, crashMultiplier);
+      // The program only pays a cashout while the round is active, and the payout
+      // bound grows with chain time, so waiting can only help a player who is owed
+      // money. Hold the crash briefly rather than forfeiting the payout, but never
+      // hold it forever: a round that cannot resolve blocks every later round.
+      if (
+        this.pendingDueCashouts() > 0 &&
+        this.clock.now() < (this.crashDrainHoldUntil ?? 0)
+      ) {
+        this.scheduleCrashDrainRetry();
+        this.scheduleBetPoll(roundId);
+        return;
+      }
+      this.clearCrashDrainRetry();
       await this.enqueueStateOperation(() => this.crashRound());
     })().finally(() => {
       this.crashDrainScheduled = false;
@@ -1030,7 +1064,7 @@ export class CrashEngine {
         }
       }
       const elapsedMs = await this.tickElapsedMs(target.bet.roundId, this.crashElapsedMs);
-      if (curveMultiplier(elapsedMs) < target.autoCashout) {
+      if (tickMultiplierUpperBound(elapsedMs) < target.autoCashout) {
         return false;
       }
       try {
@@ -1077,6 +1111,8 @@ export class CrashEngine {
       return;
     }
     this.clearBetPoll();
+    this.clearCrashDrainRetry();
+    this.crashDrainHoldUntil = undefined;
     const round = this.round;
     const crashAt = round.startAt === undefined
       ? this.clock.now()
@@ -1655,7 +1691,7 @@ export class CrashEngine {
     // The program requires multiplier <= curve(elapsed) for the elapsed in the proof.
     // If the elapsed we would send is still too small, the proof is certain to be
     // rejected, so wait for more chain time instead of spending an attempt on it.
-    if (curveMultiplier(chainElapsedMs) < target.autoCashout) {
+    if (tickMultiplierUpperBound(chainElapsedMs) < target.autoCashout) {
       return;
     }
     try {

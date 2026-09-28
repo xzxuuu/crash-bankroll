@@ -80,7 +80,13 @@ rather than `signatureSubscribe` so it works against RPCs that do not serve pubs
   players and the program rejects a cashout once the round is no longer active, so a
   target that is still unpaid when the round crashes is money the player never receives.
   A payout whose elapsed time does not yet satisfy the program's multiplier bound is not
-  sent at all, because such a proof is certain to be rejected;
+  sent at all, because such a proof is certain to be rejected.
+- If a due payout still cannot be made, the crash is **held** for a bounded period
+  rather than proceeding. The round stays active, the payout bound grows with chain
+  time, and a retry inside the hold usually succeeds. The hold is deliberately bounded:
+  a round that cannot resolve blocks every later round through the seed chain, so it is
+  released after `CRASH_DRAIN_MAX_HOLD_MS` and the loss is reported as
+  `unpaid_cashouts` rather than absorbed quietly;
 - tracks cashouts it could not pay and reports them as `unpaid_cashouts`, because
   finalizing a round forecloses the payout and that must never happen silently;
 - confirms transactions by signature status with a real deadline, because a hosted RPC
@@ -131,6 +137,11 @@ is returned afterwards.
 
 - `UserBet` gained `cashed_out_multiplier`, so a deployment that reuses older account
   layouts needs a migration.
+- The multiplier bound the program enforces is mirrored in `tickMultiplierUpperBound`
+  and checked against the Rust implementation through shared test vectors, because the
+  program truncates and allows one more than the raw curve. Comparing the raw curve to
+  an integer target is off by one exactly at the boundary, which strands a payout that
+  is due.
 - The committed IDL must match the compiled program; `npm run idl:verify` checks it and
   `npm run idl:sync` regenerates it.
 - The production program id lives in `declare_id!` and in `Anchor.toml`. The local chain

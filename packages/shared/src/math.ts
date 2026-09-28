@@ -171,6 +171,17 @@ export function curveMultiplier(elapsedMs: number): number {
   return Math.min(MAX_MULTIPLIER, ONE_X * multiplier);
 }
 
+// Mirrors the program's tick_multiplier_upper_bound, which truncates to an integer
+// and then allows one more. Comparing a raw curve value against an integer target
+// is off by one at the boundary, which would strand a payout that is exactly due.
+export function tickMultiplierUpperBound(elapsedMs: number): number {
+  const curve = curveMultiplier(elapsedMs);
+  if (!Number.isFinite(curve) || curve >= MAX_MULTIPLIER) {
+    return MAX_MULTIPLIER;
+  }
+  return Math.min(MAX_MULTIPLIER, Math.trunc(curve) + 1);
+}
+
 export function crashTimeMs(crashMultiplier: number): number {
   if (!Number.isFinite(crashMultiplier) || crashMultiplier < ONE_X) {
     throw new Error("crashMultiplier must be at least 1x");

@@ -868,6 +868,10 @@ describe("crash engine", () => {
       const live = engine.currentRound;
       await scheduler.advance(Math.max(0, (live?.crashAt ?? 0) - (live?.startAt ?? 0)) + 1);
       await flush();
+      // the crash is held while the payout is owed, then proceeds once the hold expires
+      expect(engine.currentRoundState?.status).toBe("active");
+      await scheduler.advance(appConfig.CRASH_DRAIN_MAX_HOLD_MS + appConfig.CRASH_DRAIN_RETRY_MS + 50);
+      await flush();
       expect(engine.currentRoundState?.status).toBe("crashed");
 
       for (let retry = 0; retry < 10; retry += 1) {
@@ -1780,7 +1784,7 @@ describe("crash engine", () => {
     const gateway = new ChainClockGateway({ now: () => clock.now() });
     const chainStartSeconds = 1_700_000_000;
     gateway.startTimestamp = chainStartSeconds;
-    gateway.chainNowMs = (chainStartSeconds + 30) * 1_000;
+    gateway.chainNowMs = (chainStartSeconds + 3_600) * 1_000;
     const persistence = new MemoryPersistence();
     let id = 0;
     const engine = new CrashEngine({
@@ -1902,7 +1906,79 @@ describe("crash engine", () => {
     }
   });
 
-  it("still crashes the round when a due auto cashout cannot be settled", async () => {
+  it("pays a due auto cashout that only becomes possible after the crash is held", async () => {
+    // the chain refuses the first attempts, which is the case the hold exists for:
+    // the payout becomes possible again once more chain time has passed
+    class FlakyCashoutGateway extends MockGateway {
+      public attempts = 0;
+
+      public override async settleCashout(input: Parameters<MockGateway["settleCashout"]>[0]) {
+        this.attempts += 1;
+        if (this.attempts <= 2) {
+          throw new Error("chain temporarily unavailable");
+        }
+        return super.settleCashout(input);
+      }
+    }
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new FlakyCashoutGateway();
+    // the chain clock has to be past the crash time, otherwise the payout bound is
+    // genuinely not met yet and the engine is right to wait
+    const chainStartSeconds = 1_700_000_000;
+    (gateway as unknown as { startTimestamp: number }).startTimestamp = chainStartSeconds;
+    gateway.chainNowMs = (chainStartSeconds + 30) * 1_000;
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `flaky-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      const crashMultiplier = engine.currentRound?.crashMultiplier ?? 100;
+      gateway.emitBetPlaced({
+        roundId: 0,
+        player: encodeBase58(new Uint8Array(32).fill(52)),
+        amount: 1_000_000n,
+        autoCashout: crashMultiplier,
+        reservedProfit: 0n,
+        betId: "flaky-bet",
+        signature: encodeBase58(new Uint8Array(64).fill(52)),
+        slot: 1
+      });
+      await flush();
+
+      const duration = (engine.currentRound?.crashAt ?? 0) - (engine.currentRound?.startAt ?? 0);
+      await scheduler.advance(duration + 20);
+      await flush();
+
+      // the crash waited for the payout, and a retry inside the hold succeeded
+      expect(engine.currentRoundState?.status).toBe("crashed");
+      expect(gateway.attempts).toBeGreaterThan(2);
+      expect((await persistence.getBet("flaky-bet"))?.claimed).toBe(true);
+      expect(engine.currentRoundState?.status).toBe("crashed");
+      expect((await engine.getOperationalStatus()).unpaidCashouts).toEqual([]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("holds the crash for a due auto cashout, then resolves the round anyway", async () => {
     const appConfig = config();
     const clock = new ManualClock();
     const scheduler = new ManualScheduler(clock);
@@ -1952,7 +2028,14 @@ describe("crash engine", () => {
       await scheduler.advance(duration + 20);
       await flush();
 
+      // the round is still live because a player is owed a payout, and the hold is
+      // bounded so a stuck payout can never block the chain
       expect(gateway.attempts).toBeGreaterThan(0);
+      expect(engine.currentRoundState?.status).toBe("active");
+      expect((await persistence.getBet("stuck-bet"))?.claimed).toBe(false);
+
+      await scheduler.advance(appConfig.CRASH_DRAIN_MAX_HOLD_MS + appConfig.CRASH_DRAIN_RETRY_MS + 50);
+      await flush();
       expect(engine.currentRoundState?.status).toBe("crashed");
       expect((await persistence.getBet("stuck-bet"))?.claimed).toBe(false);
     } finally {

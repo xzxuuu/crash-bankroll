@@ -315,5 +315,35 @@
       "elapsedMs": "18446744073709551615",
       "messageHex": "736f6c2d63726173683a7469636b2d70726f6f663a7631050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9d0d7de060d141b222930373e454c535a61686f767d848b9299a0a7aeb5bcc3cad1d8dfffffffffffffffff070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0ffffffffffffffffffffffff"
     }
+  ],
+  "tickMultiplierUpperBounds": [
+    {
+      "elapsedMs": "0",
+      "upperBound": "101"
+    },
+    {
+      "elapsedMs": "1000",
+      "upperBound": "107"
+    },
+    {
+      "elapsedMs": "11551",
+      "upperBound": "200"
+    },
+    {
+      "elapsedMs": "12345",
+      "upperBound": "210"
+    },
+    {
+      "elapsedMs": "60000",
+      "upperBound": "3660"
+    },
+    {
+      "elapsedMs": "120000",
+      "upperBound": "133944"
+    },
+    {
+      "elapsedMs": "1000000",
+      "upperBound": "4294967295"
+    }
   ]
 }

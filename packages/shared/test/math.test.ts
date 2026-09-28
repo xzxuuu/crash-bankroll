@@ -5,10 +5,12 @@ import {
   ONE_X,
   bytesToHex,
   crashMultiplierFromDigest,
+  crashTimeMs,
   curveMultiplier,
   deriveCrash,
   payoutLamports,
   seedCommitment,
+  tickMultiplierUpperBound,
 } from "../src/index.js";
 
 const ZERO_SEED = new Uint8Array(32);
@@ -58,5 +60,35 @@ describe("crash math", () => {
   it("tracks the exponential curve", () => {
     expect(curveMultiplier(0)).toBeCloseTo(100, 8);
     expect(curveMultiplier(1_000)).toBeCloseTo(106.1836546545, 9);
+  });
+});
+
+describe("tickMultiplierUpperBound", () => {
+  it("matches the shared cross language vectors", async () => {
+    const { default: vectors } = await import("../test-vectors/math-vectors.json", {
+      with: { type: "json" }
+    });
+    for (const vector of vectors.tickMultiplierUpperBounds) {
+      expect({
+        elapsedMs: vector.elapsedMs,
+        upperBound: String(tickMultiplierUpperBound(Number(vector.elapsedMs)))
+      }).toEqual({ elapsedMs: vector.elapsedMs, upperBound: vector.upperBound });
+    }
+  });
+
+  it("allows a target that is exactly on the curve", () => {
+    for (const target of [100, 150, 200, 605, 1000]) {
+      const elapsed = crashTimeMs(target);
+      expect(tickMultiplierUpperBound(elapsed)).toBeGreaterThanOrEqual(target);
+    }
+  });
+
+  it("refuses a target the curve has not reached", () => {
+    expect(tickMultiplierUpperBound(0)).toBeLessThan(200);
+    expect(tickMultiplierUpperBound(1_000)).toBeLessThan(200);
+  });
+
+  it("never exceeds the multiplier ceiling", () => {
+    expect(tickMultiplierUpperBound(Number.MAX_SAFE_INTEGER)).toBe(MAX_MULTIPLIER);
   });
 });

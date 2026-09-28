@@ -545,7 +545,8 @@ mod shared_vector_tests {
 
     use super::{
         crash_multiplier_from_digest, hmac_outcome_digest, mint_amount_for_deposit,
-        outcome_message, payout_lamports, profit_lamports, tick_proof_message, withdrawal_amount,
+        outcome_message, payout_lamports, profit_lamports, tick_multiplier_upper_bound,
+        tick_proof_message, withdrawal_amount,
     };
 
     const VECTORS: &str = include_str!("../../../packages/shared/test-vectors/math-vectors.json");
@@ -678,6 +679,31 @@ mod shared_vector_tests {
                 hmac_outcome_digest(&revealed, round_id, &client_seed).map(|digest| digest.to_vec()),
                 Ok(as_bytes(vector, "digestHex")),
                 "outcome digest for round {round_id}"
+            );
+        }
+    }
+
+    #[test]
+    fn tick_multiplier_bounds_match_the_shared_fixture() {
+        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
+        for vector in parsed["tickMultiplierUpperBounds"]
+            .as_array()
+            .expect("tick multiplier bounds")
+        {
+            let elapsed_ms: u64 = vector["elapsedMs"]
+                .as_str()
+                .expect("elapsed")
+                .parse()
+                .expect("elapsed parses");
+            let expected: u32 = vector["upperBound"]
+                .as_str()
+                .expect("upper bound")
+                .parse()
+                .expect("upper bound parses");
+            assert_eq!(
+                tick_multiplier_upper_bound(elapsed_ms),
+                expected,
+                "bound differs from the shared implementation at {elapsed_ms}ms"
             );
         }
     }
