@@ -40,6 +40,15 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+The mock chain answers `getBetPlacedEvents`, so the recovery path is testable without a
+validator. A bet is on chain whether or not the engine saw the event, and a missed
+subscription message is an ordinary kind of loss rather than a fault, so the pre crash drain
+and the post crash sweep re-read the round to pick it up. With the mock unable to answer
+that read, a bet whose event was dropped is never ingested at all and no path can pay it,
+which is the loss the re-read exists to prevent. The mock can place a bet without
+notifying, and can be made to fail the re-read, so a test can show the re-read is what is
+doing the work rather than assume it.
+
 A bet event for a round the engine has not adopted is held rather than ingested, and the
 backlog of held events is bounded so a stream for a round nobody owns cannot grow without
 limit. Passing that bound is a bet this engine will not ingest, and the backfill that

@@ -54,6 +54,14 @@ interface MockBetState {
   readonly autoCashout: number;
   claimed: boolean;
   payout?: bigint;
+  // Kept so getBetPlacedEvents can hand back a bet the way the chain would. The backfill
+  // re-reads the round's bets after a bet event is missed, which is how a stake placed on
+  // chain still reaches the engine, so a mock that cannot answer that read is a mock in
+  // which that recovery path cannot be tested.
+  readonly reservedProfit: bigint;
+  readonly signature: string;
+  readonly slot: number;
+  readonly createdAt: number;
 }
 
 interface MockCommitments {
@@ -66,6 +74,14 @@ export class MockGateway implements ChainGateway {
   public readonly mode = "mock" as const;
   public readonly cashoutInputs: ChainCashoutInput[] = [];
   private readonly listeners = new Set<(event: ChainLifecycleEvent) => void>();
+  // Set while a bet is being placed without notifying, so emitBetPlaced can be reused for
+  // a bet that is on chain but whose event never reaches a subscriber.
+  private suppressNotifications = false;
+  // Makes the chain re-read come back empty, which is what a gateway that cannot answer it
+  // looks like to the engine: the recovery path is then the only thing keeping a missed bet
+  // from being lost, and a test can take it away to see whether anything else covers it.
+  public hideBetPlacedEvents = false;
+  public betPlacedEventReads = 0;
   private readonly phases = new Map<number, RoundPhase>();
   private readonly commitments = new Map<number, MockCommitments>();
   private readonly revealedSeeds = new Map<number, Uint8Array>();
@@ -212,6 +228,46 @@ export class MockGateway implements ChainGateway {
     return this.autoCashouts.get(`${roundId}:${player}`);
   }
 
+  // The chain can always be re-read for a round's bets, and the engine relies on that: the
+  // post crash sweep and the pre crash drain both re-read the round so a bet whose event
+  // was missed is still ingested before the round is closed over it. Answering this from
+  // the mock is what lets that recovery be tested without a validator, and without it a bug
+  // in it would only ever be found by the chain suite.
+  // Places a bet on chain without telling any subscriber. A dropped subscription message
+  // leaves exactly this state: the bet is real, and the engine has heard nothing, so the
+  // only recovery is re-reading the round from the chain.
+  public betPlacedWithoutNotifying(input: MockBetPlacedInput): void {
+    this.suppressNotifications = true;
+    try {
+      this.emitBetPlaced(input);
+    } finally {
+      this.suppressNotifications = false;
+    }
+  }
+
+  public async getBetPlacedEvents(roundId: number): Promise<readonly ChainBetPlacedEvent[]> {
+    if (this.hideBetPlacedEvents) {
+      return [];
+    }
+    this.betPlacedEventReads += 1;
+    return [...this.bets.values()]
+      .filter((bet) => bet.roundId === roundId)
+      .map((bet) => ({
+        kind: "bet_placed" as const,
+        roundId: bet.roundId,
+        betId: bet.betId,
+        player: bet.player,
+        amount: bet.amount,
+        autoCashout: bet.autoCashout,
+        reservedProfit: bet.reservedProfit,
+        signature: bet.signature,
+        slot: bet.slot,
+        transactionId: bet.signature,
+        confirmed: true,
+        createdAt: bet.createdAt
+      }));
+  }
+
   public async getBetState(
     roundId: number,
     player: string
@@ -329,7 +385,11 @@ export class MockGateway implements ChainGateway {
         player: input.player,
         amount: input.amount,
         autoCashout: input.autoCashout,
-        claimed: false
+        claimed: false,
+        reservedProfit: input.reservedProfit ?? 0n,
+        signature: transactionId,
+        slot: input.slot ?? 0,
+        createdAt: this.now()
       });
     }
     const event: ChainBetPlacedEvent = {
@@ -346,6 +406,9 @@ export class MockGateway implements ChainGateway {
       confirmed: true,
       createdAt: this.now()
     };
+    if (this.suppressNotifications) {
+      return;
+    }
     for (const listener of this.listeners) {
       try {
         listener(event);

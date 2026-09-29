@@ -22,7 +22,7 @@ import { createRoundRecord, MemoryPersistence } from "../src/persistence.js";
 import { MemoryReplayProtection } from "../src/replay.js";
 import { createSmallSeedChain } from "../src/seed-chain.js";
 import { encodeBase58 } from "../src/protocol.js";
-import type { ChainBetPlacedEvent, RoundRecord } from "../src/types.js";
+import type { RoundRecord } from "../src/types.js";
 import { serializeJson } from "../src/serialization.js";
 import type {
   ChainCashoutInput,
@@ -371,13 +371,12 @@ class VoidedChainGateway extends MockGateway {
   }
 }
 
+// Drops every bet_placed delivery and keeps the bet on chain, which is what a missed
+// subscription message looks like. The chain re-read the mock now answers is the only
+// remaining way the engine can learn about the bet, so this class is only the delivery side
+// of the failure.
 class SilentEventGateway extends MockGateway {
   public eventDeliveries = 0;
-  private readonly chainBets: Parameters<MockGateway["emitBetPlaced"]>[0][] = [];
-
-  public publishChainBet(bet: Parameters<MockGateway["emitBetPlaced"]>[0]): void {
-    this.chainBets.push(bet);
-  }
 
   public override subscribe(
     listener: Parameters<MockGateway["subscribe"]>[0]
@@ -390,27 +389,6 @@ class SilentEventGateway extends MockGateway {
       listener(event);
     };
     return super.subscribe(wrapped);
-  }
-
-  public async getBetPlacedEvents(
-    roundId: number
-  ): Promise<readonly ChainBetPlacedEvent[]> {
-    const pending = this.chainBets.filter((bet) => bet.roundId === roundId);
-    this.chainBets.length = 0;
-    return pending.map((bet) => ({
-      kind: "bet_placed" as const,
-      roundId: bet.roundId,
-      betId: bet.betId ?? `polled-${bet.slot}`,
-      player: bet.player,
-      amount: bet.amount,
-      autoCashout: bet.autoCashout,
-      reservedProfit: bet.reservedProfit ?? 0n,
-      signature: bet.signature ?? encodeBase58(new Uint8Array(64).fill(1)),
-      slot: bet.slot ?? 0,
-      transactionId: bet.signature ?? "polled",
-      confirmed: true as const,
-      createdAt: 0
-    }));
   }
 }
 
@@ -1484,8 +1462,9 @@ describe("crash engine", () => {
       expect(engine.currentRoundState?.status).toBe("active");
       expect(gateway.eventDeliveries).toBe(0);
 
+      // placed on chain, but the subscriber never hears about it
       const player = encodeBase58(new Uint8Array(32).fill(81));
-      gateway.publishChainBet({
+      gateway.betPlacedWithoutNotifying({
         roundId: 0,
         player,
         amount: 2_000_000n,
@@ -2538,6 +2517,89 @@ describe("crash engine", () => {
 
       const result = await engine.processCashout(request);
       expect(result.ok).toBe(false);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("finds a bet whose event never arrived, by re-reading the chain", async () => {
+    // A bet is on chain whether or not the engine saw the event, and a missed subscription
+    // message is an ordinary kind of loss rather than a fault. The pre crash drain and the
+    // post crash sweep both re-read the round from the chain for exactly this case. If that
+    // read is broken the stake is never ingested at all, so the player cannot be paid by any
+    // path, and nothing logs it. The mock answering that read is what makes this testable
+    // here rather than only in the chain suite.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const chainStartSeconds = 1_700_000_000;
+    (gateway as unknown as { startTimestamp: number }).startTimestamp = chainStartSeconds;
+    gateway.chainNowMs = (chainStartSeconds + 60) * 1_000;
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `lost-${id++}`
+    });
+    const player = encodeBase58(new Uint8Array(32).fill(88));
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      const crashMultiplier = engine.currentRound?.crashMultiplier ?? 100;
+
+      // the bet lands on chain and the event is never delivered, which is what a dropped
+      // subscription message looks like to the engine
+      gateway.betPlacedWithoutNotifying({
+        roundId: 0,
+        player,
+        amount: 1_000_000n,
+        autoCashout: crashMultiplier,
+        reservedProfit: 0n,
+        betId: "lost-event-bet",
+        signature: encodeBase58(new Uint8Array(64).fill(88)),
+        slot: 1
+      });
+      expect(await persistence.getBet("lost-event-bet")).toBeUndefined();
+
+      // with the chain re-read unavailable the engine has no way to learn about it
+      gateway.hideBetPlacedEvents = true;
+      await scheduler.advance(appConfig.CHAIN_BET_POLL_MS + 10);
+      await flush();
+      expect(await persistence.getBet("lost-event-bet")).toBeUndefined();
+
+      // and the re-read is the only thing that changes that
+      gateway.hideBetPlacedEvents = false;
+      await scheduler.advance(appConfig.CHAIN_BET_POLL_MS + 10);
+      await flush();
+      const recovered = await persistence.getBet("lost-event-bet");
+      expect(recovered?.id).toBe("lost-event-bet");
+      expect(recovered?.autoCashout).toBe(crashMultiplier);
+
+      // so the stake is on record and can be paid when the round crashes
+      const duration = (engine.currentRound?.crashAt ?? 0) - (engine.currentRound?.startAt ?? 0);
+      await scheduler.advance(duration + 20);
+      for (let step = 0; step < 60; step += 1) {
+        await scheduler.advance(appConfig.CRASH_DRAIN_RETRY_MS + 10);
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if ((await persistence.getBet("lost-event-bet"))?.claimed === true) {
+          break;
+        }
+      }
+      expect((await persistence.getBet("lost-event-bet"))?.claimed).toBe(true);
     } finally {
       await engine.close();
     }
