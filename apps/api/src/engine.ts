@@ -107,6 +107,11 @@ const POST_CRASH_CASHOUT_POLL_MS = 500;
 // actually answer. The bound is normally satisfied on the first check, since the round
 // crashed at the multiplier the target sits at or below.
 const POST_CRASH_CASHOUT_MAX_POLLS = 20;
+// A paused pool refuses to commit a round. Taking that refusal down the ordinary lifecycle
+// error path would put the engine into its error phase, which clears the timer and never
+// recovers, so lifting the pause would leave a dead engine until someone restarted it. A
+// pause is an operator action rather than a fault, so the engine waits and looks again.
+const PAUSED_RECHECK_MS = 5_000;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
 
 export class EngineError extends Error {
@@ -164,6 +169,7 @@ export class CrashEngine {
   // legitimately runs ahead of the round the engine has adopted while a round is being
   // started, and that is not a round stranded by a crash.
   private pendingRoundId: number | undefined;
+  private pausedRecheckScheduled = false;
   private round: RoundRecord | undefined;
   private serverSeed: Uint8Array | undefined;
   private clientSeed: Uint8Array | undefined;
@@ -478,7 +484,12 @@ export class CrashEngine {
       this.phase !== "stopped" &&
       this.phase !== "stopping" &&
       this.phase !== "error";
-    if (ownsNoRound) {
+    if (state.bankroll.paused) {
+      // the pool takes no bets, no deposits and no new rounds while paused, so this is not a
+      // healthy engine with nothing to do. Cashouts and settlement still run, which is
+      // deliberate: a pause stops new risk rather than freezing players who are owed.
+      problems.push("pool_paused");
+    } else if (ownsNoRound) {
       // readiness still has to fail, because funds are in a round nobody is serving yet
       problems.push("engine_starting");
     } else if (!chain.inSync) {
@@ -1453,6 +1464,43 @@ export class CrashEngine {
     await this.persistEphemeralRound();
     await this.refreshBankroll(true);
     this.phase = "running";
+    if (await this.deferWhilePaused()) {
+      return;
+    }
+    await this.prepareRound();
+  }
+
+  // True when the pool is paused and a round has been rescheduled, so the caller must not
+  // try to commit one. A read that fails counts as not paused, because refusing to play on
+  // the strength of an unreadable field would be worse than trying and being refused.
+  private async deferWhilePaused(): Promise<boolean> {
+    let paused: boolean;
+    try {
+      paused = (await this.gateway.getBankrollState()).bankroll.paused;
+    } catch {
+      return false;
+    }
+    if (!paused) {
+      this.pausedRecheckScheduled = false;
+      return false;
+    }
+    if (!this.pausedRecheckScheduled) {
+      this.pausedRecheckScheduled = true;
+      this.schedule(PAUSED_RECHECK_MS, () => {
+        this.queueStateTask(() => this.resumeAfterPause());
+      });
+    }
+    return true;
+  }
+
+  private async resumeAfterPause(): Promise<void> {
+    this.pausedRecheckScheduled = false;
+    if (this.phase !== "running") {
+      return;
+    }
+    if (await this.deferWhilePaused()) {
+      return;
+    }
     await this.prepareRound();
   }
 

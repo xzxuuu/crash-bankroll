@@ -106,6 +106,13 @@ restart. A void at the wrong moment destroys a live round that has player funds 
 an engine that has no round of its own yet reports `engine_starting` instead. Readiness
 still fails in that state, because a round with funds in it is not being served.
 
+A paused pool is an operator action, not a fault. The pool refuses deposits, bets, new
+rounds and withdrawals while paused, but deliberately still pays cashouts and settles
+rounds, so a pause stops new risk rather than freezing players who are owed. The engine
+waits it out and reports `pool_paused` rather than letting the refusal look like a fault,
+which matters because the lifecycle error path clears the timer and never recovers: taking
+a pause down that path would leave an engine that needs restarting.
+
 ## The engine
 
 `apps/api` runs a single-leader engine that:

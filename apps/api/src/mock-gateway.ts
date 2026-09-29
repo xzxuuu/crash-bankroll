@@ -100,6 +100,12 @@ export class MockGateway implements ChainGateway {
     return Promise.resolve();
   }
 
+  // A pause is an operator action the engine has to live with, so a test needs to be able
+  // to lift it again the way an authority would, without building a second gateway.
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
   public async close(): Promise<void> {
     this.listeners.clear();
   }
@@ -112,6 +118,11 @@ export class MockGateway implements ChainGateway {
   }
 
   public async commitSeed(input: ChainRoundCommitment): Promise<ChainConfirmation> {
+    // the program refuses a round while the pool is paused, and a mock that allowed one
+    // would hide exactly the engine behaviour that pause has to be tested against
+    if (this.paused) {
+      throw new Error("Pool is paused");
+    }
     assertBytes(input.commitment, "commitment");
     assertBytes(input.clientCommitment, "clientCommitment");
     assertBytes(input.clientSeed, "clientSeed");
