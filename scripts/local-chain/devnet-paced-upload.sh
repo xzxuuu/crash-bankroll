@@ -132,6 +132,38 @@ if [ "${LENGTH:-0}" -lt "$TARGET" ]; then
   exit 1
 fi
 
+# A rate limited bulk write can leave the buffer the right length with chunks missing, and
+# the loader only reports that as a relocation error once the program is already being
+# deployed. Comparing the bytes first turns an opaque loader failure into a diagnosable
+# one, and stops a corrupt buffer from being deployed at all.
+verify_buffer() {
+  local dump=$T/buffer-dump.so
+  rm -f "$dump"
+  if ! solana -u "$RPC" program dump "$BUFFER" "$dump" > /dev/null 2>&1; then
+    echo "  could not read the buffer back to compare it" >&2
+    return 1
+  fi
+  if cmp -s "$dump" "$BINARY"; then
+    echo "  the buffer matches the binary byte for byte"
+    return 0
+  fi
+  local offset
+  # macOS reports "char N" and GNU reports "byte N", and either may instead report an EOF
+  # when the lengths differ, so all three are handled
+  offset=$(cmp "$dump" "$BINARY" 2>&1 |
+    sed -n '1s/.*[bc]har \([0-9][0-9]*\).*/\1/p; 1s/.*byte \([0-9][0-9]*\).*/\1/p')
+  echo "  the buffer is the right length but its bytes differ at offset ${offset:-unknown}" >&2
+  return 1
+}
+
+if ! verify_buffer; then
+  # write-buffer has no offset, so a hole cannot be patched in place. The buffer is
+  # reclaimed and a fresh attempt writes it again from the start.
+  echo "the buffer is incomplete; reclaiming it so a fresh upload can start clean" >&2
+  [ "${KEEP_BUFFER:-0}" = "1" ] || solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" > /dev/null 2>&1
+  exit 3
+fi
+
 solana -u "$RPC" program deploy \
   --buffer "$SIGNER_FILE" \
   --keypair "$DEPLOY_KEYPAIR" \

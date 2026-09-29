@@ -198,7 +198,7 @@ behind, because that account is holding the operator's whole deposit until it do
 
 **Publishing a new binary is currently blocked, and the reason is the loader, not funding.**
 
-The default release build is 698,912 bytes. Every size reduction tried makes the binary
+The default release build is 701,280 bytes. Every size reduction tried makes the binary
 unusable: `strip` removes the symbols the loader needs to resolve relocations, fat LTO
 produces several text sections, and even `opt-level = "s"` leaves relocations the loader
 rejects with "invalid referenced virtual address". So a loader-valid build is the full
@@ -207,8 +207,31 @@ a programdata extension smaller than 10,240 bytes per transaction. An upgrade in
 therefore not possible for this program, and a new program id does not help: the same
 binary uploaded to a new id through a buffer is rejected by the devnet cluster's loader
 with the same relocation error, while an identical upload to a local validator succeeds
-through the identical path. The binary and the buffer contents were both verified
-byte-for-byte, so this is a property of that cluster's loader, not of the upload.
+through the identical path.
+
+That was previously read as a loader limitation, and it is not. The upload script checked
+the buffer's *length* and never its *contents*, and a rate limited endpoint leaves the
+buffer at exactly the right length with chunks of the write missing. The loader then meets
+a hole in the program and reports it much later as a relocation error, which reads like a
+loader problem rather than a transport one.
+
+Reading the buffer back and comparing it settles it. Two consecutive attempts to the
+devnet cluster produced buffers of exactly 701,280 bytes, the correct size, with a valid
+ELF header, and 4,710 bytes across 1,797 separate regions that were simply zero. The
+first difference fell at offset 24,288 in one attempt and 78,945 in the next, so the loss
+is scattered and random rather than a fixed truncation. An identical upload to a local
+validator produces a buffer that compares equal, because the local endpoint does not drop
+chunks.
+
+So the binary is very probably fine and the endpoint is the problem. The upload script
+now compares the buffer against the binary and refuses to deploy a buffer that does not
+match, naming the offset it first diverges at, instead of handing a corrupt program to the
+loader and reporting a relocation error. `write-buffer` has no offset option, so a holed
+buffer cannot be patched in place; it is reclaimed and the attempt starts again.
+
+**Deploying a new build to devnet needs an endpoint that does not drop bulk writes**, or an
+uploader that writes the buffer in small independently confirmed transactions. The
+client's own bulk write is the part that is being rate limited.
 
 What this means in practice: local validation is complete and runs against a real
 validator, but devnet cannot currently host a newer build. `set_max_payout_ratio` and the
