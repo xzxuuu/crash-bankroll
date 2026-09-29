@@ -10,6 +10,15 @@ outcome can never be front-run against them.
 
 ## Layout
 
+`postgres-persistence.ts` is the production data store and there is no database in this
+repository, so it has no tests of its own. What is checked is the schema it depends on,
+because each constraint it relies on failing is silent: the write paths all end in an
+`on conflict` clause, so a dropped unique constraint turns a replayed chain event into a
+second payout rather than a no-op, and a settlement is bound to its bet by a composite
+foreign key that is the only thing refusing a payout attached to the wrong round, player
+or amount. The status constraint is pinned too, because the engine maps a voided round to
+settled before it writes and anything new added to the engine has to follow it there.
+
 | Path | What lives there |
 | --- | --- |
 | `programs/crash-bankroll` | The Anchor program: rounds, bets, cashouts, staking, withdrawals, void recovery |
