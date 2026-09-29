@@ -188,7 +188,19 @@ at the boundary.
 ```sh
 ./scripts/local-chain/devnet-deploy.sh
 ./scripts/local-chain/devnet-upgrade-void.sh
+./scripts/local-chain/devnet-publish.sh
 ```
+
+`devnet-publish.sh` publishes under a program id other than production. The program checks
+at runtime that the id it is executing as is the one compiled into it, so a binary built
+for the production id fails every instruction at another address with
+`DeclaredProgramIdMismatch`. The script builds for the target id, uploads it, and puts the
+production `lib.rs` and IDL back afterwards, verifying the restore rather than assuming
+it, because a tree left declaring an id it does not ship is worse than a failed upload.
+
+Publishing a new id costs about 3.56 SOL of buffer rent and about the same again for the
+programdata, so roughly 7.2 SOL has to be available at once. Closing a program reclaims
+the programdata, and closing the buffer reclaims the rest.
 
 The upgrade script derives its funding requirement from chain state: a binary this size
 is uploaded through a rent-exempt buffer that the deploy key fronts, so the balance has
