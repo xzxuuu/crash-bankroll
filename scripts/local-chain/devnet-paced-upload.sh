@@ -105,37 +105,13 @@ echo "  recovered the buffer signer and it matches"
 # The bulk write above is what the rate limit interrupts, and it can leave the
 # buffer the right length but with chunks missing, which the loader only reports
 # much later as a relocation error. write-buffer resumes from the buffer's current
-# length, so calling it repeatedly makes real progress instead of restarting.
-TARGET=$(( $(stat -f%z "$BINARY") + 37 ))
-buffer_length() {
-  solana -u "$RPC" account "$BUFFER" 2>/dev/null |
-    sed -n 's/^Length: \([0-9]*\).*/\1/p'
-}
-LENGTH=$(buffer_length)
-echo "  buffer holds ${LENGTH:-0} of $TARGET bytes, finishing the write in steps"
-for step in $(seq 1 ${WRITE_STEPS:-12}); do
-  if [ "${LENGTH:-0}" -ge "$TARGET" ]; then
-    echo "  buffer is full after $((step - 1)) steps"
-    break
-  fi
-  solana -u "$RPC" program write-buffer "$BINARY" \
-    --buffer "$SIGNER_FILE" \
-    --keypair "$DEPLOY_KEYPAIR" \
-    --url "$RPC" >> $UPLOAD_LOG 2>&1
-  LENGTH=$(buffer_length)
-  echo "  step $step: ${LENGTH:-0} of $TARGET bytes"
-  sleep ${WRITE_STEP_SLEEP:-5}
-done
-if [ "${LENGTH:-0}" -lt "$TARGET" ]; then
-  echo "the buffer never reached full length; last length ${LENGTH:-0}" >&2
-  [ "${KEEP_BUFFER:-0}" = "1" ] || solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" >/dev/null 2>&1
-  exit 1
-fi
-
-# A rate limited bulk write can leave the buffer the right length with chunks missing, and
-# the loader only reports that as a relocation error once the program is already being
-# deployed. Comparing the bytes first turns an opaque loader failure into a diagnosable
-# one, and stops a corrupt buffer from being deployed at all.
+# The buffer is written again until its bytes match the binary, because length is not
+# evidence. A rate limited endpoint leaves the buffer at exactly the right length with
+# chunks of the write missing, and the loader meets the hole much later as a relocation
+# error. Writing the same data again is what repairs it: the client's bulk write gives up
+# with its retry budget spent, while a further write fills whatever it missed. A write can
+# therefore report failure and still have landed, so the comparison decides, not the
+# exit code.
 verify_buffer() {
   local dump=$T/buffer-dump.so
   rm -f "$dump"
@@ -156,18 +132,35 @@ verify_buffer() {
   return 1
 }
 
-if ! verify_buffer; then
-  # write-buffer has no offset, so a hole cannot be patched in place. The buffer is
-  # reclaimed and a fresh attempt writes it again from the start.
-  echo "the buffer is incomplete; reclaiming it so a fresh upload can start clean" >&2
-  [ "${KEEP_BUFFER:-0}" = "1" ] || solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" > /dev/null 2>&1
+VERIFIED=no
+for pass in $(seq 1 ${WRITE_PASSES:-8}); do
+  solana -u "$RPC" program write-buffer "$BINARY" \
+    --buffer "$SIGNER_FILE" \
+    --keypair "$DEPLOY_KEYPAIR" \
+    --url "$RPC" \
+    ${SKIP_FEATURE_VERIFY:+--skip-feature-verify} >> $UPLOAD_LOG 2>&1
+  if verify_buffer; then
+    VERIFIED=yes
+    break
+  fi
+  echo "  pass $pass: still incomplete, writing the same data again" >&2
+  sleep ${WRITE_STEP_SLEEP:-5}
+done
+
+if [ "$VERIFIED" != "yes" ]; then
+  # write-buffer has no offset, so a hole cannot be patched in place, and the buffer is
+  # holding the operator's whole deposit until it is dealt with
+  echo "the buffer never became complete; reclaiming it so a fresh attempt can start" >&2
+  [ "${KEEP_BUFFER:-0}" = "1" ] || solana -u "$RPC" program close "$BUFFER" --keypair "$DEPLOY_KEYPAIR" >/dev/null 2>&1
   exit 3
 fi
 
+# the same rule as the first attempt: an initial deployment needs the program id keypair,
+# because there is no account yet for the address to stand in for
 solana -u "$RPC" program deploy \
   --buffer "$SIGNER_FILE" \
   --keypair "$DEPLOY_KEYPAIR" \
-  --program-id "$PROGRAM_ID" \
+  "${program_id_arg[@]}" \
   --upgrade-authority "$DEPLOY_KEYPAIR" \
   --use-rpc \
   --commitment confirmed \
