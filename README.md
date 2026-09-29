@@ -132,6 +132,13 @@ rounds, so a pause stops new risk rather than freezing players who are owed. The
 reports `pool_paused` so the reason is legible and readiness fails while the pool cannot
 serve.
 
+Two engines settling the same rounds would pay a player twice, so an anchor instance takes
+a postgres advisory lease before it starts and refuses to come up if another instance holds
+it. The lease is a claim on a database session, not on the process, and a session that is
+replaced by the driver takes the claim with it, so the engine also asks whether it still
+holds the lock and reports `engine_lease_lost` when it does not. Losing the lease is a
+reason to stop serving, not a reason to keep settling on a claim that has moved.
+
 The engine waits a pause out instead of dying on it. A pause landing between rounds would
 otherwise make the next commit fail, and the lifecycle error path clears the engine's
 timers without recovering, so the pool would need a restart. Before starting a round the
@@ -202,8 +209,18 @@ The chain tests need a validator and are not part of `npm run check`:
 ./scripts/local-chain/gateway-e2e-retry.sh
 ```
 
-That builds the program with a one-second void grace, runs both chain phases on a
-throwaway validator, and restores the production program id on exit. It creates its own
+The postgres tests need a database and are skipped unless asked for:
+
+```sh
+brew install postgresql@16     # or set TEST_DATABASE_URL to a database you have
+./scripts/local-chain/postgres-e2e.sh
+```
+
+That starts a throwaway cluster on a free port, runs the persistence and lease tests
+against it, and removes it on the way out, including on failure.
+
+The chain harness builds the program with a one-second void grace, runs both chain phases
+on a throwaway validator, and restores the production program id on exit. It creates its own
 work directory (`.chain-work/`, gitignored) and its own test program id, so it needs no
 setup. `CHAIN_E2E_REPO` and `CHAIN_E2E_WORKDIR` override the defaults.
 

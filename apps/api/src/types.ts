@@ -389,6 +389,10 @@ export interface EngineOptions {
   readonly logger?: LoggerLike;
   readonly uuid?: () => string;
   readonly randomClientSeed?: () => Uint8Array;
+  // Reports whether this process still holds the database lease. A lease is a claim on a
+  // database session, so a session that is replaced takes the claim with it, and an engine
+  // that has lost it may be sharing rounds with the instance that took it. Readiness asks.
+  readonly isLeaseHeld?: () => Promise<boolean>;
 }
 
 export interface SeedChainLike {

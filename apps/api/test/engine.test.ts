@@ -872,6 +872,50 @@ describe("crash engine", () => {
     }
   });
 
+  it("fails readiness when the database lease is gone", async () => {
+    // The lease is held on a database session, so a session that is replaced takes the
+    // claim with it while the engine keeps running. If another instance has taken the
+    // lease it may be settling the same rounds, and two engines paying one bet is the
+    // failure this is here to prevent, so it belongs in the readiness set.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS);
+    const gateway = new MockGateway({ now: () => clock.now() });
+    let held = true;
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence: new MemoryPersistence(),
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      isLeaseHeld: async () => held,
+      uuid: () => `lease-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      expect((await engine.getOperationalStatus()).problems).not.toContain("engine_lease_lost");
+
+      held = false;
+      const lost = await engine.getOperationalStatus();
+      expect(lost.problems).toContain("engine_lease_lost");
+      // a lost lease is not by itself a broken engine, so the phase must stay put and an
+      // operator should see the lease rather than a crash
+      expect(engine.currentPhase).not.toBe("error");
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("settles the round that was already live, waits the pause out, and resumes on its own", async () => {
     // A pause stops new risk, not new work: the round that is already live still has to
     // settle, and its players still have to be paid. What a pause must not do is let the

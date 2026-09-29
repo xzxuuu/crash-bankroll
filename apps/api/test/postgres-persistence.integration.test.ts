@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { tryAcquireEngineLease } from "../src/engine-lease.js";
 import { PostgresPersistence } from "../src/postgres-persistence.js";
 import type { BetRecord, RoundRecord, SettlementRecord } from "../src/types.js";
 
@@ -264,5 +265,56 @@ describePostgres("postgres persistence against a real database", () => {
     const bankroll = await persistence.getBankroll();
     expect(bankroll.totalSolStaked).toBe(0n);
     expect(bankroll.exchangeRate).toBe(1);
+  });
+});
+
+// The lease is the only thing standing between two engines and the same rounds, and it is
+// held on a database session rather than in the process. Everything below is a property of
+// postgres sessions, so none of it can be checked without a database.
+describePostgres("the engine lease", () => {
+  const url = process.env.TEST_DATABASE_URL ?? "";
+  const key = 9_001;
+
+  it("lets one instance in and turns the next away", async () => {
+    const first = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    expect(first).toBeDefined();
+    expect(await first?.isHeld()).toBe(true);
+
+    const second = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    expect(second).toBeUndefined();
+
+    await first?.release();
+  });
+
+  it("hands the lease on once it is released, and stops claiming it afterwards", async () => {
+    const first = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    expect(first).toBeDefined();
+    await first?.release();
+    // a released lease must not report itself as held, or a shutdown instance would keep
+    // failing readiness on a lock it no longer owns
+    expect(await first?.isHeld()).toBe(false);
+
+    const next = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    expect(next).toBeDefined();
+    await next?.release();
+  });
+
+  it("can be released twice without a second unlock", async () => {
+    const lease = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    await lease?.release();
+    await expect(lease?.release()).resolves.toBeUndefined();
+
+    const next = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    expect(next).toBeDefined();
+    await next?.release();
+  });
+
+  it("keeps different keys out of each other's way", async () => {
+    const one = await tryAcquireEngineLease({ connectionString: url, leaseKey: key });
+    const other = await tryAcquireEngineLease({ connectionString: url, leaseKey: key + 1 });
+    expect(one).toBeDefined();
+    expect(other).toBeDefined();
+    await one?.release();
+    await other?.release();
   });
 });

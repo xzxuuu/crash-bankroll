@@ -127,6 +127,7 @@ export class CrashEngine {
   private readonly gateway: EngineOptions["gateway"];
   private readonly persistence: EngineOptions["persistence"];
   private readonly replay: EngineOptions["replay"];
+  private readonly isLeaseHeld: (() => Promise<boolean>) | undefined;
   private readonly seedChain: SeedChainLike;
   private readonly clock: Clock;
   private readonly scheduler: Scheduler;
@@ -185,6 +186,7 @@ export class CrashEngine {
     this.gateway = options.gateway;
     this.persistence = options.persistence;
     this.replay = options.replay;
+    this.isLeaseHeld = options.isLeaseHeld;
     this.seedChain = options.seedChain;
     this.clock = options.clock ?? {
       now: () => Date.now(),
@@ -472,6 +474,14 @@ export class CrashEngine {
     const problems: string[] = [];
     if (this.phase === "error") {
       problems.push("engine_phase_error");
+    }
+    // The lease is what stops a second engine settling the same rounds, and it is held on
+    // a database session rather than in this process. If that session was replaced the
+    // lock is gone while the engine carries on as though it still owns the pool, so the
+    // instance that took it may be running the same rounds. That is worth failing readiness
+    // over: a second engine here pays players twice.
+    if (this.isLeaseHeld !== undefined && !(await this.isLeaseHeld())) {
+      problems.push("engine_lease_lost");
     }
     // An engine that has no round of its own is not serving, so a round live on chain is
     // one it has yet to adopt rather than one stranded by a crash. Reporting that as a

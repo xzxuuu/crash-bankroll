@@ -103,6 +103,9 @@ export async function buildServer(options: BuildServerOptions = {}): Promise<Ser
     seedChain,
     clock,
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
+    // Readiness has to be able to tell that this instance no longer owns the pool, which
+    // it can only do if it can ask about the lease it was given.
+    ...(engineLease === undefined ? {} : { isLeaseHeld: engineLease.isHeld }),
     logger: engineLogger
   };
   const engine = new CrashEngine(engineOptions);
