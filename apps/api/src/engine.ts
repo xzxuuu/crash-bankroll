@@ -107,6 +107,7 @@ const POST_CRASH_CASHOUT_POLL_MS = 500;
 // actually answer. The bound is normally satisfied on the first check, since the round
 // crashed at the multiplier the target sits at or below.
 const POST_CRASH_CASHOUT_MAX_POLLS = 20;
+const PAUSED_RECHECK_MS = 5_000;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
 
 export class EngineError extends Error {
@@ -168,6 +169,7 @@ export class CrashEngine {
   // legitimately runs ahead of the round the engine has adopted while a round is being
   // started, and that is not a round stranded by a crash.
   private pendingRoundId: number | undefined;
+  private pausedRecheckScheduled = false;
   private round: RoundRecord | undefined;
   private serverSeed: Uint8Array | undefined;
   private clientSeed: Uint8Array | undefined;
@@ -1462,6 +1464,40 @@ export class CrashEngine {
     await this.persistEphemeralRound();
     await this.refreshBankroll(true);
     this.phase = "running";
+    if (await this.deferWhilePaused()) {
+      return;
+    }
+    await this.prepareRound();
+  }
+
+  private async deferWhilePaused(): Promise<boolean> {
+    let paused: boolean;
+    try {
+      paused = (await this.gateway.getBankrollState()).bankroll.paused;
+    } catch {
+      return false;
+    }
+    if (!paused) {
+      this.pausedRecheckScheduled = false;
+      return false;
+    }
+    if (!this.pausedRecheckScheduled) {
+      this.pausedRecheckScheduled = true;
+      this.schedule(PAUSED_RECHECK_MS, () => {
+        this.queueStateTask(() => this.resumeAfterPause());
+      });
+    }
+    return true;
+  }
+
+  private async resumeAfterPause(): Promise<void> {
+    this.pausedRecheckScheduled = false;
+    if (this.phase !== "running") {
+      return;
+    }
+    if (await this.deferWhilePaused()) {
+      return;
+    }
     await this.prepareRound();
   }
 

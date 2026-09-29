@@ -872,12 +872,20 @@ describe("crash engine", () => {
     }
   });
 
-  it("reports a paused pool as not serving, and stops saying so when it is lifted", async () => {
-    // A pause is an operator action, not a fault. The pool takes no bets, no deposits and no
-    // new rounds while paused, so an engine that reported itself healthy would be sending
-    // players somewhere that cannot serve them. Settlement and cashouts keep running, which
-    // is deliberate: a pause stops new risk rather than freezing players who are owed.
-    const appConfig = config();
+  it("settles the round that was already live, waits the pause out, and resumes on its own", async () => {
+    // A pause stops new risk, not new work: the round that is already live still has to
+    // settle, and its players still have to be paid. What a pause must not do is let the
+    // engine fall over by trying to start the next round into a program that refuses it.
+    const appConfig = loadConfig({
+      CHAIN_MODE: "mock",
+      NODE_ENV: "test",
+      SEED_CHAIN_DEPTH: "4",
+      COUNTDOWN_MS: "0",
+      ROUND_TICK_MS: "10",
+      SETTLEMENT_MS: "0",
+      CASH_OUT_REQUEST_MAX_AGE_MS: "30000",
+      CASH_OUT_REQUEST_CLOCK_SKEW_MS: "0"
+    });
     const clock = new ManualClock();
     const scheduler = new ManualScheduler(clock);
     const chain = await createSmallSeedChain(
@@ -896,23 +904,51 @@ describe("crash engine", () => {
       clock,
       scheduler,
       randomClientSeed: () => clientSeed,
-      uuid: () => `paused-${id++}`
+      uuid: () => `paused-round-${id++}`
     });
+    const settled = async (): Promise<boolean> => {
+      for (let step = 0; step < 200; step += 1) {
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (engine.currentRoundState?.status === "settled") {
+          return true;
+        }
+      }
+      return false;
+    };
     try {
       await engine.start();
       await scheduler.advance(0);
-      expect((await engine.getOperationalStatus()).problems).not.toContain("pool_paused");
+      const live = engine.currentRound;
+      expect(live?.roundId).toBe(0);
 
+      // the pause lands while round 0 is still running
       gateway.setPaused(true);
-      const paused = await engine.getOperationalStatus();
-      expect(paused.problems).toContain("pool_paused");
-      // the pause is the reason, not a symptom of the engine having broken
-      expect(paused.problems).not.toContain("engine_phase_error");
+      await scheduler.advance(Math.max(0, (live?.crashAt ?? 0) - (live?.startAt ?? 0)) + 20);
+      await flush();
+
+      // the round that was already live still settles
+      expect(await settled()).toBe(true);
+      expect(engine.currentPhase).toBe("running");
       expect(engine.currentPhase).not.toBe("error");
 
+      // and no new round is started into a program that refuses the write
+      expect(engine.currentRound?.roundId ?? 0).toBe(0);
+      await flush();
+      expect(engine.currentRound?.roundId ?? 0).toBe(0);
+      expect((await engine.getOperationalStatus()).problems).toContain("pool_paused");
+
+      // lifting the pause brings the next round up with no restart and no operator action
       gateway.setPaused(false);
-      const resumed = await engine.getOperationalStatus();
-      expect(resumed.problems).not.toContain("pool_paused");
+      let resumed = false;
+      for (let step = 0; step < 20 && !resumed; step += 1) {
+        await scheduler.advance(1_000);
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        resumed = (engine.currentRound?.roundId ?? 0) === 1;
+      }
+      expect(resumed).toBe(true);
+      expect((await engine.getOperationalStatus()).problems).not.toContain("pool_paused");
     } finally {
       await engine.close();
     }

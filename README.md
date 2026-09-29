@@ -112,22 +112,29 @@ rounds, so a pause stops new risk rather than freezing players who are owed. The
 reports `pool_paused` so the reason is legible and readiness fails while the pool cannot
 serve.
 
-It does not yet wait the pause out, and that gap is worth being explicit about. A pause
-landing between rounds makes the next commit fail, and the engine's lifecycle error path
-clears its timers and never recovers, so lifting the pause needs a restart.
+The engine waits a pause out instead of dying on it. A pause landing between rounds would
+otherwise make the next commit fail, and the lifecycle error path clears the engine's
+timers without recovering, so the pool would need a restart. Before starting a round the
+engine now checks whether the pool is paused; if it is, it starts nothing and re-checks on
+a timer, so the round already in flight still settles and gets paid, and the next round
+begins on its own once the pause is lifted. The re-check is guarded on the engine phase and
+scheduled at most once, so a late or repeated firing is a no-op.
 
-An attempt at the deferral was built and backed out. The engine held a single timer and
-`schedule` cleared whatever was pending, so a retry scheduled alongside anything else was
-silently dropped; timers are a set now, and every callback is already guarded on the engine
-phase so one firing late is a no-op. The deferral still stalled settlement on the state
-queue once the drop was out of the way, and that stall was never fully diagnosed.
+Two earlier notes here were wrong, and both are worth correcting because each one sent the
+search somewhere it should not have gone. The first said the deferral stalled settlement on
+the state queue, once the underlying timer drop was fixed. It did not. The settlement was
+never blocked: it was ordinary asynchronous work that had not been given real time to
+finish, because the test that appeared to catch a stall advanced a manual clock in a tight
+loop instead of waiting. Given real time, the round settles with the pause held. The second
+said the drop had been masking duplicated retry loops. Reading the code says otherwise: the
+crash drain retry keeps its own handle and its own guard, and the active tick reschedules
+exactly one successor per fire, so both loops were already idempotent.
 
-An earlier note here blamed the drop for masking duplicated retry loops. That was wrong,
-and reading the code says so: the crash drain retry keeps its own handle and its own guard,
-so it never shared the single slot, and the active tick reschedules exactly one successor
-per fire. Both loops are already idempotent. The stall is something else and remains
-unknown, which is the honest reason this is still open rather than a solved problem with
-an unfinished patch.
+The lesson is about how the bug was looked for, not about the pause. An apparent hang in a
+deterministic test is a claim to be tested before it is believed, because the test harness
+is at least as likely to be at fault as the code. The pause is covered by a test that
+settles the live round, asserts no new round is committed while paused, and asserts the
+next round starts once the pause is lifted.
 
 ## The engine
 
