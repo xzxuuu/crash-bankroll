@@ -851,6 +851,27 @@ describe("crash engine", () => {
     }
   });
 
+  it("reads the bankroll once for the whole operational status", async () => {
+    const { engine, scheduler, gateway } = await harness();
+    try {
+      await scheduler.advance(0);
+      const original = gateway.getBankrollState.bind(gateway);
+      let reads = 0;
+      gateway.getBankrollState = async () => {
+        reads += 1;
+        return original();
+      };
+      const status = await engine.getOperationalStatus();
+      // The sync view and the solvency checks are halves of one report about one moment.
+      // Reading the pool twice let them describe different moments, so an operator reading
+      // both could see a pool that disagreed with itself.
+      expect(reads).toBe(1);
+      expect(status.problems).toEqual([]);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("flags solvency and reserve problems in the operational status", async () => {
     const { engine, scheduler, gateway } = await harness();
     try {

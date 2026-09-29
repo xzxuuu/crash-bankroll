@@ -456,7 +456,7 @@ export class CrashEngine {
 
   public async getOperationalStatus(): Promise<OperationalStatus> {
     const state = await this.gateway.getBankrollState();
-    const chain = await this.getChainSync();
+    const chain = await this.getChainSync(state);
     const problems: string[] = [];
     if (this.phase === "error") {
       problems.push("engine_phase_error");
@@ -585,8 +585,13 @@ export class CrashEngine {
     return Math.min(ceiling, Math.floor(curveMultiplier(this.elapsedMs())));
   }
 
-  public async getChainSync(): Promise<ChainSyncState> {
-    const state = await this.gateway.getBankrollState();
+  public async getChainSync(
+    known?: ChainBankrollState
+  ): Promise<ChainSyncState> {
+    // A caller that has already read the bankroll can pass it in. Reading it twice made the
+    // sync view and the operational view describe two different moments on chain, and an
+    // operator reading both would see a pool that disagreed with itself.
+    const state = known ?? await this.gateway.getBankrollState();
     const round = this.round;
     // A round the engine is in the middle of putting on chain is expected to be on chain
     // before the engine has adopted it. Treating that as an unowned round reports a
