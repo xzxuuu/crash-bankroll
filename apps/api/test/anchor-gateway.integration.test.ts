@@ -16,7 +16,9 @@ import {
   Transaction
 } from "@solana/web3.js";
 import { AnchorProvider, BN, Program, Wallet, type Idl } from "@coral-xyz/anchor";
-import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import { createSmallSeedChain } from "../src/seed-chain.js";
@@ -43,6 +45,101 @@ const bytes = (value: number): Uint8Array => {
   const output = new Uint8Array(32);
   output[31] = value;
   return output;
+};
+
+// Every test here commits its round from the same deterministic seed chain, so the server
+// seed for a round can be derived rather than threaded through the test, which keeps the
+// cleanup below independent of what each test happens to have in scope.
+const testServerSeed = (roundId: number): Uint8Array => {
+  let seed: Uint8Array = seedChainTerminal();
+  for (let index = 0; index < 15 - roundId; index += 1) {
+    seed = Uint8Array.from(createHash("sha256").update(seed).digest());
+  }
+  return seed;
+};
+
+// A test that commits a round and then fails leaves that round live. On a disposable local
+// validator that costs nothing, because the next run starts from an empty pool. Against a
+// durable cluster it is permanent: the round holds the pool's only active round slot, and
+// voiding it needs the committed server seed, which nothing else has. So every test gives
+// the pool back whatever it left behind, passed or failed.
+//
+// Only a round that took no wagers can be given back, because the program refuses to void
+// one that holds bets. A round with wagers in it is left alone and reported, because
+// quietly doing something drastic to it would be worse than leaving it alone.
+const reclaimStrandedRound = async (): Promise<void> => {
+  const gateway = new SolanaGateway({
+    config: loadConfig({
+      CHAIN_MODE: "anchor",
+      NODE_ENV: "test",
+      SOLANA_RPC_URLS: required("CHAIN_E2E_RPC"),
+      SOLANA_IDL_PATH: "programs/crash-bankroll/idl/crash_bankroll.json",
+      SOLANA_PROGRAM_ID: required("CHAIN_E2E_PROGRAM_ID"),
+      SOLANA_HOUSE_POOL: required("CHAIN_E2E_HOUSE_POOL"),
+      SOLANA_LP_MINT: required("CHAIN_E2E_LP_MINT"),
+      RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
+      ...(process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR === undefined
+        ? {}
+        : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
+      // required in anchor mode; nothing here reads it, the seed is derived above
+      SEED_TERMINAL_PATH: terminalFile(),
+      SEED_CHAIN_DEPTH: "16",
+      // the pool's edge is fixed at creation, so the config has to agree with the chain
+      HOUSE_EDGE_BPS: "500"
+    }),
+    logger: silentLogger
+  });
+  try {
+    await gateway.initialize();
+    await reclaimWith(gateway);
+  } finally {
+    await gateway.close();
+  }
+};
+
+const reclaimWith = async (gateway: SolanaGateway): Promise<void> => {
+  const state = await gateway.getBankrollState();
+  if (!state.hasActiveRound) {
+    return;
+  }
+  const roundId = Number(state.activeRoundId);
+  const round = await gateway.getRoundState(roundId).catch(() => undefined);
+  if (round === undefined || round.status === "settled" || round.status === "voided") {
+    return;
+  }
+  if (round.totalWagered !== 0n) {
+    console.warn(`round ${roundId} holds wagers and was left alone`);
+    return;
+  }
+  // reclaiming without waiting out the grace needs the round crashed first, and a round
+  // holding no wagers exposes no player funds, so the crash point only has to be well formed
+  await gateway
+    .markCrashed({
+      roundId,
+      crashAt: 0,
+      crashMultiplier: 100,
+      outcomeDigest: new Uint8Array(32)
+    })
+    .catch(() => undefined);
+  const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
+  const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+  const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+  const authority = authorityKeypair();
+  const program = new Program<Idl>(
+    { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+    new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" })
+  );
+  await methodsOf(program)
+    .voidRound(new BN(roundId), [...testServerSeed(roundId)])
+    .accountsStrict({
+      authority: authority.publicKey,
+      housePool,
+      round: roundPublicKey(programId, roundId),
+      roundTiming: roundTimingPublicKey(programId, roundId),
+      clock: SYSVAR_CLOCK_PUBKEY
+    })
+    .rpc();
+  console.log(`gave round ${roundId} back`);
 };
 
 const readKeypairPublicKey = (path: string): PublicKey => {
@@ -166,6 +263,13 @@ const idlPath = (): string =>
   );
 
 describeChain("solana gateway against a local validator", () => {
+  // leave the pool the way it was found, so a failed run cannot strand a durable cluster
+  afterEach(async () => {
+    await reclaimStrandedRound().catch((error: unknown) => {
+      console.warn("reclaim failed", error instanceof Error ? error.message : String(error));
+    });
+  });
+
   it("drives a full round lifecycle through the committed IDL", async () => {
     const terminalDir = mkdtempSync(join(tmpdir(), "crash-seed-chain-"));
     const terminalPath = join(terminalDir, "terminal.json");

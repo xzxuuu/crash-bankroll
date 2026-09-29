@@ -226,6 +226,13 @@ pool keeps naming a key that no longer exists on disk, and every cashout is refu
 mismatch at startup. Give a persistent cluster its own tick signer file, and never point
 one at the other.
 
+Chain tests give the pool back whatever they left behind, through an `afterEach` that
+reclaims any active round that took no wagers. Without that, a test that fails part way
+leaves a round holding the pool's only active round slot, and on a durable cluster that is
+permanent, because voiding the round needs the committed server seed and nothing else has
+it. A round that did take wagers is left alone and reported, since the program refuses to
+void one and quietly doing something drastic to it would be worse.
+
 Closing a program does not return the bankroll a pool was funded with. The vault is a
 program owned account, so its SOL stays put when the program account closes, and a pool
 funded before a redeploy has to be funded again afterwards.
