@@ -40,6 +40,12 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+A bet event for a round the engine has not adopted is held rather than ingested, and the
+backlog of held events is bounded so a stream for a round nobody owns cannot grow without
+limit. Passing that bound is a bet this engine will not ingest, and the backfill that
+normally recovers a missed bet only covers the round being worked on, so the drop is logged
+with the bet id rather than discarded: the stake is on chain, and nothing else would say so.
+
 `listBets` takes an offset as well as a limit, and the order is stable by id as well as
 creation time. The engine reads a whole round in pages rather than accepting one window,
 because the two places that read a round back are both looking for the bet placed first and

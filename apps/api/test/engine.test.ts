@@ -2543,6 +2543,85 @@ describe("crash engine", () => {
     }
   });
 
+  it("logs rather than discards a bet it has no room to hold", async () => {
+    // A bet event for a round the engine has not adopted is held, not ingested, so the bound
+    // on that backlog is the point where a bet the player placed on chain stops being seen
+    // by this engine. The backfill that normally recovers a missed bet only covers the round
+    // the engine is working on, so a bet held for another round is not covered by it. A drop
+    // that is silent is the worst kind here: the player's stake is on chain, nothing says
+    // otherwise, and the round settles without them.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const errors: { readonly text: string }[] = [];
+    const logger = {
+      debug: (): void => undefined,
+      info: (): void => undefined,
+      warn: (): void => undefined,
+      error: (payload: unknown, message?: string): void => {
+        errors.push({ text: `${message ?? ""} ${JSON.stringify(payload)}` });
+      }
+    };
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      logger,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `backlog-${id++}`
+    });
+    try {
+      // an engine that has adopted nothing, so every event is held rather than ingested
+      const held = (
+        engine as unknown as { pendingBetEvents: readonly unknown[] }
+      ).pendingBetEvents;
+      const emit = (index: number): void => {
+        const playerBytes = new Uint8Array(32);
+        playerBytes[0] = 6;
+        playerBytes.set(new TextEncoder().encode(`b-${index}`).slice(0, 31), 1);
+        const signatureBytes = new Uint8Array(64);
+        signatureBytes.set(new TextEncoder().encode(`bs-${index}`).slice(0, 64), 0);
+        (
+          engine as unknown as {
+            enqueueBetEvent: (event: unknown) => void;
+          }
+        ).enqueueBetEvent({
+          roundId: 0,
+          player: encodeBase58(playerBytes),
+          amount: 1_000n,
+          reservedProfit: 0n,
+          betId: `backlog-${index}`,
+          signature: encodeBase58(signatureBytes),
+          slot: index
+        });
+      };
+      for (let index = 0; index < 10_001; index += 1) {
+        emit(index);
+      }
+
+      expect(held).toHaveLength(10_000);
+      // the one past the bound is reported, with the bet it refers to
+      expect(errors).toHaveLength(1);
+      // the message names the bet, so an operator can go and look for it on chain
+      expect(errors[0]?.text).toContain("backlog-10000");
+      expect(errors[0]?.text).toContain("not be ingested");
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("cashes out a player who bet early in a busy round", async () => {
     // A cashout request is answered by finding that player's bet in the round. Asking by
     // scanning the round fails for anyone who bet early, because the round's bets come back

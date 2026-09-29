@@ -108,6 +108,10 @@ const POST_CRASH_CASHOUT_BET_SCAN = 512;
 // rather than quietly stopping. A round cannot realistically hold more, and the point of
 // the bound is that running out of it is visible.
 const MAX_BET_READ_PAGES = 64;
+// Bets held while the engine is between rounds, or working a different one. A round cannot
+// plausibly hold more than this, and the bound exists so a stream for a round nobody has
+// adopted cannot grow without limit.
+const MAX_PENDING_BET_EVENTS = 10_000;
 const POST_CRASH_CASHOUT_POLL_MS = 500;
 // bounded as well as timed, because this runs while the round is open for settlement and every
 // later round waits behind it. At 500ms with a chain read each time, twenty polls is ten
@@ -1751,16 +1755,20 @@ export class CrashEngine {
   }
 
   private enqueueBetEvent(event: ChainBetPlacedEvent): void {
-    if (this.round === undefined) {
-      if (this.pendingBetEvents.length < 10_000) {
-        this.pendingBetEvents.push(event);
+    if (this.round === undefined || this.round.roundId !== event.roundId) {
+      // Held rather than dropped while the engine catches up to the round. The bound is
+      // there to stop a bet stream for a round nobody has adopted from growing without
+      // limit, and passing it is a bet the engine will not ingest, so it is logged rather
+      // than discarded quietly: the backfill that normally recovers a missed bet only
+      // covers the round the engine is working on.
+      if (this.pendingBetEvents.length >= MAX_PENDING_BET_EVENTS) {
+        this.logger.error(
+          { roundId: event.roundId, betId: event.betId, held: this.pendingBetEvents.length },
+          "Bet event backlog is full; this bet will not be ingested and the player must be paid from the chain"
+        );
+        return;
       }
-      return;
-    }
-    if (this.round.roundId !== event.roundId) {
-      if (this.pendingBetEvents.length < 10_000) {
-        this.pendingBetEvents.push(event);
-      }
+      this.pendingBetEvents.push(event);
       return;
     }
     const task = this.ingestBetPlaced(event).then(
