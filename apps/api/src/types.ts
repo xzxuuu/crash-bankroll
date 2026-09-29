@@ -162,7 +162,14 @@ export interface Persistence {
   updateRound(round: RoundRecord): Promise<void>;
   getRound(roundId: number): Promise<RoundRecord | undefined>;
   getCurrentRound(): Promise<RoundRecord | undefined>;
-  listBets(roundId: number | undefined, limit: number): Promise<readonly BetRecord[]>;
+  // Newest first. The offset is what lets a caller read a whole round rather than a
+  // window of it, which matters wherever the read is looking for bets that were placed
+  // early and are still owed.
+  listBets(
+    roundId: number | undefined,
+    limit: number,
+    offset?: number
+  ): Promise<readonly BetRecord[]>;
   getBet(betId: string): Promise<BetRecord | undefined>;
   createBet(bet: BetRecord): Promise<void>;
   ingestBetPlaced(input: BetPlacedPersistenceInput): Promise<BetIngestionResult>;

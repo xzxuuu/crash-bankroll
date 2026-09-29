@@ -202,6 +202,47 @@ describePostgres("postgres persistence against a real database", () => {
     expect(untouched?.cashedOutMultiplier).toBeUndefined();
   });
 
+  it("pages a round's bets instead of returning a window of them", async () => {
+    // The post crash sweep reads a round's bets to find whoever is still owed, and it
+    // pages until they are exhausted. A read that only returns the newest N leaves the
+    // oldest bets unseen, and the oldest bets are the ones least likely to have been paid
+    // already, so that is a payout silently dropped. The order has to be stable for a row
+    // not to move between pages.
+    await persistence.createRound(round(), "event-round-1");
+    for (let index = 0; index < 600; index += 1) {
+      await persistence.createBet({
+        id: `bet-${index.toString().padStart(4, "0")}`,
+        roundId: 1,
+        player: `player-${index}`,
+        playerLabel: `Player ${index}`,
+        amount: 1_000n,
+        claimed: false,
+        // strictly increasing, so "oldest" is unambiguous
+        createdAt: CREATED_AT + index,
+        updatedAt: CREATED_AT + index
+      });
+    }
+
+    const page = await persistence.listBets(1, 512, 0);
+    expect(page).toHaveLength(512);
+    // newest first, so the first page is the end of the round
+    expect(page[0]?.id).toBe("bet-0599");
+    expect(page[511]?.id).toBe("bet-0088");
+
+    const paged: string[] = [];
+    for (let offset = 0; ; offset += 512) {
+      const part = await persistence.listBets(1, 512, offset);
+      paged.push(...part.map((bet) => bet.id));
+      if (part.length < 512) {
+        break;
+      }
+    }
+    expect(paged).toHaveLength(600);
+    expect(new Set(paged).size).toBe(600);
+    // the oldest bet is reachable, which is the whole point
+    expect(paged).toContain("bet-0000");
+  });
+
   it("settles a bet once and does not pay it twice", async () => {
     await persistence.createRound(round(), "event-round-1");
     const ingested = await persistence.ingestBetPlaced(betInput());

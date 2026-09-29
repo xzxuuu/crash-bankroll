@@ -179,12 +179,20 @@ export class MemoryPersistence implements Persistence {
 
   public async listBets(
     roundId: number | undefined,
-    limit: number
+    limit: number,
+    offset = 0
   ): Promise<readonly BetRecord[]> {
     const values = [...this.bets.values()]
       .filter((bet) => roundId === undefined || bet.roundId === roundId)
-      .sort((left, right) => right.createdAt - left.createdAt || right.roundId - left.roundId)
-      .slice(0, limit);
+      // id breaks ties the same way the database does, so a page boundary lands in the
+      // same place in both implementations and a row cannot move between pages
+      .sort(
+        (left, right) =>
+          right.createdAt - left.createdAt ||
+          right.roundId - left.roundId ||
+          (left.id < right.id ? 1 : left.id > right.id ? -1 : 0)
+      )
+      .slice(offset, offset + limit);
     return values.map(cloneBet);
   }
 

@@ -2543,6 +2543,106 @@ describe("crash engine", () => {
     }
   });
 
+  it("reads a whole round of bets rather than a window of them", async () => {
+    // The engine rebuilds who is owed from stored bets, and that read is looking for the bet
+    // that was placed first and is still unpaid. A read that returns only the newest page
+    // leaves that one out, so the engine carries on knowing nothing about a player it owes.
+    // A recording persistence layer makes the read observable, which a plain mock cannot:
+    // the point is how many pages the engine asks for, not what it is handed.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const reads: { readonly limit: number; readonly offset: number | undefined }[] = [];
+    const recording = new (class extends MemoryPersistence {
+      public override async listBets(
+        roundId: number | undefined,
+        limit: number,
+        offset?: number
+      ) {
+        if (roundId !== undefined) {
+          reads.push({ limit, offset });
+        }
+        return super.listBets(roundId, limit, offset);
+      }
+    })();
+    let id = 0;
+    const build = (suffix: string): CrashEngine =>
+      new CrashEngine({
+        config: appConfig,
+        gateway,
+        persistence: recording,
+        replay: new MemoryReplayProtection(),
+        seedChain: chain,
+        clock,
+        scheduler,
+        randomClientSeed: () => clientSeed,
+        uuid: () => `paged-${suffix}-${id++}`
+      });
+    const first = build("1");
+    try {
+      await first.start();
+      await scheduler.advance(0);
+      const crashMultiplier = first.currentRound?.crashMultiplier ?? 100;
+      // enough bets that a single page cannot hold them all
+      for (let index = 0; index < 600; index += 1) {
+        const playerBytes = new Uint8Array(32);
+        playerBytes[0] = 9;
+        playerBytes.set(new TextEncoder().encode(`p-${index}`).slice(0, 31), 1);
+        const signatureBytes = new Uint8Array(64);
+        signatureBytes.set(new TextEncoder().encode(`q-${index}`).slice(0, 64), 0);
+        gateway.emitBetPlaced({
+          roundId: 0,
+          player: encodeBase58(playerBytes),
+          amount: 1_000n,
+          // only the last one set an auto cashout the round reaches, so the read has
+          // something owed in it to find
+          autoCashout: index === 0 ? crashMultiplier : 10_000,
+          reservedProfit: 0n,
+          betId: `bet-${index}`,
+          signature: encodeBase58(signatureBytes),
+          slot: 1 + index
+        });
+      }
+      await flush();
+      const duration = (first.currentRound?.crashAt ?? 0) - (first.currentRound?.startAt ?? 0);
+      await scheduler.advance(duration + 20);
+      for (let step = 0; step < 40; step += 1) {
+        await scheduler.advance(appConfig.CRASH_DRAIN_RETRY_MS + 10);
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    } finally {
+      await first.close();
+    }
+
+    reads.length = 0;
+    const second = build("2");
+    try {
+      await second.start();
+      for (let step = 0; step < 30; step += 1) {
+        await scheduler.advance(1_000);
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      // the read is paged, so it asks for a second page rather than accepting one window
+      const offsets = reads.map((read) => read.offset);
+      expect(offsets.length).toBeGreaterThan(0);
+      expect(new Set(offsets).size).toBeGreaterThan(1);
+      expect(reads.every((read) => read.limit === 512)).toBe(true);
+      // and the oldest bet, the one only a second page reaches, was paid
+      expect((await recording.getBet("bet-0"))?.claimed).toBe(true);
+    } finally {
+      await second.close();
+    }
+  });
+
   it("uses the gateway client seed and on-chain bankroll state", async () => {
     const appConfig = loadConfig({
       CHAIN_MODE: "mock",

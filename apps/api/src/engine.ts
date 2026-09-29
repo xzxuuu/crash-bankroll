@@ -99,7 +99,15 @@ type UnpaidAutoCashout = {
 const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
 const POST_CRASH_CASHOUT_PASSES = 3;
+// A page, not a window. The sweep pages until the round's bets are exhausted, because the
+// bets it cannot see are the ones it will never pay: it has already recorded what it found
+// and moved on, and an owed bet that fell outside a fixed limit is a player who is owed
+// money and never told so.
 const POST_CRASH_CASHOUT_BET_SCAN = 512;
+// 512 a page, 64 pages, so about 32k bets in a round is where the read gives up and says so
+// rather than quietly stopping. A round cannot realistically hold more, and the point of
+// the bound is that running out of it is visible.
+const MAX_BET_READ_PAGES = 64;
 const POST_CRASH_CASHOUT_POLL_MS = 500;
 // bounded as well as timed, because this runs while the round is open for settlement and every
 // later round waits behind it. At 500ms with a chain read each time, twenty polls is ten
@@ -1276,6 +1284,34 @@ export class CrashEngine {
     await this.enqueueStateOperation(() => this.finalizeSettledRound(roundId));
   }
 
+  // Every bet in the round, read a page at a time. A single read with a limit returns the
+  // newest bets, and the sweep is looking for whoever is still owed, so anything past the
+  // limit is exactly the bet that gets left unpaid with nothing written down. Paging costs
+  // a few more round trips on a large round and removes a way to lose a payout silently.
+  private async readRoundBets(roundId: number): Promise<readonly BetRecord[]> {
+    const collected: BetRecord[] = [];
+    for (let page = 0; page < MAX_BET_READ_PAGES; page += 1) {
+      const batch = await this.persistence.listBets(
+        roundId,
+        POST_CRASH_CASHOUT_BET_SCAN,
+        page * POST_CRASH_CASHOUT_BET_SCAN
+      );
+      collected.push(...batch);
+      if (batch.length < POST_CRASH_CASHOUT_BET_SCAN) {
+        return collected;
+      }
+    }
+    // Bounded because a persistence layer that ignored the offset would otherwise page
+    // forever, returning the same full page each time. Stopping here means a round with
+    // more bets than the bound can hold may leave an owed bet unread, which is worth
+    // logging: silently missing one is the failure this whole read exists to prevent.
+    this.logger.error(
+      { roundId, read: collected.length },
+      "Bets for a round exceeded the read bound; some auto cashouts may be unaccounted for"
+    );
+    return collected;
+  }
+
   private async settleUnpaidAutoCashoutsAfterCrash(roundId: number): Promise<void> {
     const round = this.round;
     if (
@@ -1299,9 +1335,8 @@ export class CrashEngine {
     // would otherwise leave a bet that is unpaid, unrecorded and invisible. The crash
     // path already re-reads the round's events before deciding to crash, and this does the
     // same again here, where it is the last chance to notice a player who is owed.
-    const recorded = await this.persistence.listBets(roundId, POST_CRASH_CASHOUT_BET_SCAN);
     const owed = new Map<string, AutoCashoutTarget>();
-    for (const bet of recorded) {
+    for (const bet of await this.readRoundBets(roundId)) {
       if (bet.autoCashout === undefined || bet.cashedOutMultiplier !== undefined) {
         continue;
       }
@@ -1327,7 +1362,7 @@ export class CrashEngine {
     const refreshOwed = async (): Promise<Map<string, AutoCashoutTarget>> => {
       await this.backfillRoundEvents(roundId);
       await this.waitForBetIntakes();
-      for (const bet of await this.persistence.listBets(roundId, POST_CRASH_CASHOUT_BET_SCAN)) {
+      for (const bet of await this.readRoundBets(roundId)) {
         if (bet.autoCashout === undefined || bet.cashedOutMultiplier !== undefined) {
           continue;
         }
@@ -1821,7 +1856,10 @@ export class CrashEngine {
   }
 
   private async restoreAutoCashouts(roundId: number): Promise<void> {
-    const bets = await this.persistence.listBets(roundId, 10_000);
+    // Paged for the same reason the post crash sweep is: this rebuilds who is owed from
+    // stored bets, so a bet past a fixed limit is a player whose auto cashout the engine
+    // never restores, and the round carries on as though nobody set one.
+    const bets = await this.readRoundBets(roundId);
     for (const bet of bets) {
       if (bet.claimed || bet.autoCashout === undefined) {
         continue;

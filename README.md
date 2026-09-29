@@ -34,6 +34,14 @@ twice. A replay whose payload or whose bet disagrees with what is stored is refu
 than accepted, which is the only thing stopping a replayed event from redefining a bet
 players have already seen.
 
+`listBets` takes an offset as well as a limit, and the order is stable by id as well as
+creation time. The engine reads a whole round in pages rather than accepting one window,
+because the two places that read a round back are both looking for the bet placed first and
+still unpaid, and a window returns the newest. A bet past the limit would be a player the
+engine owes and has never heard of, which is the failure the read exists to prevent. The read
+is bounded at about 32k bets and logs if it gives up, so an exhaustion is visible rather
+than a payout quietly dropped.
+
 The schema underneath is pinned by reading it, since each constraint the layer relies on
 failing is also quiet: the `on conflict` clauses are only no-ops because the unique
 constraints they name exist, and a settlement is bound to its bet by a composite foreign key

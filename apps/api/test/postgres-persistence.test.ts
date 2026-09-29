@@ -185,12 +185,23 @@ describe("reading rows back out of postgres", () => {
     });
   });
 
-  it("filters a round list by round and passes the limit through", async () => {
+  it("filters a round list by round and passes the limit and offset through", async () => {
     answers = () => [betRow];
-    const bets = await persistence().listBets(7, 25);
+    const bets = await persistence().listBets(7, 25, 50);
     expect(bets).toHaveLength(1);
     expect(queries[0]?.sql).toContain("where round_id = ?");
-    expect(queries[0]?.values).toEqual([7, 25]);
+    // the offset is what makes reading a whole round possible, so it has to reach the
+    // statement rather than be applied to the rows afterwards
+    expect(queries[0]?.values).toEqual([7, 25, 50]);
+    expect(queries[0]?.sql).toContain("offset ?");
+  });
+
+  it("pages bets in a stable order so a row cannot move between pages", async () => {
+    // created_at alone can tie across two bets placed in the same millisecond. Ordering by
+    // id as well is what stops a row being read twice or not at all across a page boundary.
+    answers = () => [betRow];
+    await persistence().listBets(undefined, 25);
+    expect(queries[0]?.sql).toContain("order by created_at desc, id desc");
   });
 });
 

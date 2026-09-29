@@ -195,23 +195,27 @@ export class PostgresPersistence implements Persistence {
 
   public async listBets(
     roundId: number | undefined,
-    limit: number
+    limit: number,
+    offset = 0
   ): Promise<readonly BetRecord[]> {
+    // The id is part of the ordering so that paging is stable: created_at alone can tie
+    // across two bets placed in the same millisecond, and a row that moves between pages
+    // would be read twice or not at all.
     const rows = roundId === undefined
       ? await this.sql<BetRow[]>`
           select id, round_id, player, player_label, amount,
                  auto_cashout, reserved_profit, cashed_out_multiplier, payout, claimed, created_at, updated_at
           from bets
-          order by created_at desc, round_id desc
-          limit ${limit}
+          order by created_at desc, id desc
+          limit ${limit} offset ${offset}
         `
       : await this.sql<BetRow[]>`
           select id, round_id, player, player_label, amount,
                  auto_cashout, reserved_profit, cashed_out_multiplier, payout, claimed, created_at, updated_at
           from bets
           where round_id = ${roundId}
-          order by created_at desc
-          limit ${limit}
+          order by created_at desc, id desc
+          limit ${limit} offset ${offset}
         `;
     return rows.map(rowToBet);
   }
