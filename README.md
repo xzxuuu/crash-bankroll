@@ -11,18 +11,28 @@ outcome can never be front-run against them.
 ## Layout
 
 `postgres-persistence.ts` is the production data store and there is no database in this
-repository, so its queries are never executed. What is covered is the layer between them
-and the engine: reading a row back is the step where a wrong column is silent, so the
-mapping is pinned column by column against a stand in client. A lamport amount larger than
-a safe integer has to survive the round trip exactly, because that is the reason it is a
-bigint at all, while a round id or a multiplier past the safe range is refused, because
-there is no exact way to keep one and carrying on would mean a round that is not the round. What is checked is the schema it depends on,
-because each constraint it relies on failing is silent: the write paths all end in an
-`on conflict` clause, so a dropped unique constraint turns a replayed chain event into a
-second payout rather than a no-op, and a settlement is bound to its bet by a composite
-foreign key that is the only thing refusing a payout attached to the wrong round, player
-or amount. The status constraint is pinned too, because the engine maps a voided round to
-settled before it writes and anything new added to the engine has to follow it there.
+repository, so its queries are never executed. What is covered is everything between them
+and the engine, because each of those failures is silent.
+
+Reading a row back is where a wrong column does the most damage, so the mapping is pinned
+column by column against a stand in client. A lamport amount larger than a safe integer has
+to survive the round trip exactly, because that is the reason it is a bigint at all, while a
+round id or a multiplier past the safe range is refused, because there is no exact way to
+keep one and carrying on would mean a round that is not the round.
+
+The idempotency around a replayed chain event is covered the same way, and it is the part
+worth having covered. Every write path ends in an `on conflict`, so a replay falls through
+to what was already stored rather than recording a second bet, which would pay a player
+twice. A replay whose payload or whose bet disagrees with what is stored is refused rather
+than accepted, which is the only thing stopping a replayed event from redefining a bet
+players have already seen.
+
+The schema underneath is pinned too, since each constraint the layer relies on failing is
+also quiet: the `on conflict` clauses are only no-ops because the unique constraints they
+name exist, and a settlement is bound to its bet by a composite foreign key that is the
+only thing refusing a payout attached to the wrong round, player or amount. The status
+constraint is pinned because the engine maps a voided round to settled before it writes,
+and anything added to the engine later has to follow it there.
 
 | Path | What lives there |
 | --- | --- |
