@@ -153,6 +153,14 @@ Finalizing a round pays nothing, so a cashout that misses the window before sett
 is gone for good. The program therefore accepts a cashout while the round is crashed, up
 to and including the crash point, and refuses anything above it.
 
+Capping a post crash payout at the outcome is not sufficient on its own. A bet whose
+target is *above* the outcome never reached its target, so that bet is lost, and letting
+the player take the outcome anyway means the highest target anyone can think of always
+wins: set one nothing will reach, wait for the crash, and collect. The program therefore
+also requires the bet's own target to have been reached, which at or below the crash point
+it certainly was, because the round passed it on the way there. The engine's sweep already
+filtered on exactly that, which is why the flaw was in the program and not in the engine.
+
 The crash point cannot be published when the round is committed, because a player who
 could read it would know when to cash out while the round was still open. It is
 published instead at the instant the round busts, which is the first moment it can be

@@ -40,6 +40,7 @@ pub enum CrashBankrollError {
     InvalidPayoutRatio,
     ActiveRoundInProgress,
     CashoutAboveCrash,
+    CashoutTargetNotReached,
     CrashMultiplierMismatch,
     VoidGracePeriodActive,
     VoidHasWagers,

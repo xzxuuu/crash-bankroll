@@ -637,6 +637,8 @@ describeChain("solana gateway against a local validator", () => {
     const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
     const authority = authorityKeypair();
     const bettor = Keypair.generate();
+    // the player who sets a target the round cannot reach, and so loses
+    const unreachable = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
     const chain = await createSmallSeedChain(16, seedChainTerminal());
     const serverSeed = chain.get(roundId);
@@ -648,17 +650,23 @@ describeChain("solana gateway against a local validator", () => {
     // is the outcome itself and the cap is what stops them claiming more than the round
     // produced. With a target below the crash the existing auto cashout guard would
     // refuse first and the cap would never be reached.
-    const target = 300;
+    // Two players, because the interesting part is the difference between them. One asks
+    // for a target the round reaches before it crashes and is owed a payout. The other
+    // asks for one above the outcome, which the round never reached, so that bet is lost
+    // and the post crash window must not turn it into a win.
     let clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 13);
     let derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
     for (let attempt = 0; attempt < 96; attempt += 1) {
       const crash = derivation.crashMultiplier;
-      if (crash > 150 && crash <= 220) {
+      if (crash > 180 && crash <= 220) {
         break;
       }
       clientSeed = Uint8Array.from({ length: 32 }, (_, index) => (index + attempt + 13) % 251);
       derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
     }
+    const outcome = derivation.crashMultiplier;
+    const target = outcome - 20;
+    const unreachableTarget = outcome + 60;
     const bankrollVault = PublicKey.findProgramAddressSync(
       [Buffer.from("house-vault"), housePool.toBuffer()],
       programId
@@ -666,13 +674,18 @@ describeChain("solana gateway against a local validator", () => {
     const betAmount = 20_000_000;
 
     try {
-      expect(derivation.crashMultiplier).toBeLessThan(target);
-      expect(derivation.crashMultiplier).toBeGreaterThan(150);
+      expect(outcome).toBeGreaterThan(target);
+      expect(outcome).toBeLessThan(unreachableTarget);
       await connection.sendTransaction(
         new Transaction().add(
           SystemProgram.transfer({
             fromPubkey: authority.publicKey,
             toPubkey: bettor.publicKey,
+            lamports: 400_000_000
+          }),
+          SystemProgram.transfer({
+            fromPubkey: authority.publicKey,
+            toPubkey: unreachable.publicKey,
             lamports: 400_000_000
           })
         ),
@@ -701,6 +714,21 @@ describeChain("solana gateway against a local validator", () => {
           round: roundPublicKey(programId, roundId),
           player: bettor.publicKey,
           userBet: betPublicKey(programId, roundId, bettor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId
+        })
+        .rpc();
+      const unreachableProgram = new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(unreachable), { commitment: "confirmed" })
+      );
+      await methodsOf(unreachableProgram)
+        .placeBet(new BN(roundId), new BN(betAmount), new BN(unreachableTarget))
+        .accountsStrict({
+          housePool,
+          round: roundPublicKey(programId, roundId),
+          player: unreachable.publicKey,
+          userBet: betPublicKey(programId, roundId, unreachable.publicKey),
           bankrollVault,
           systemProgram: SystemProgram.programId
         })
@@ -743,24 +771,8 @@ describeChain("solana gateway against a local validator", () => {
         elapsedMs
       };
 
-      // above the outcome is refused even though the round has crashed, and refused for
-      // that reason rather than by the auto cashout guard, which both pass
-      const greedy = Math.round(derivation.crashMultiplier * 1.1);
-      expect(greedy).toBeLessThanOrEqual(target);
-      let greedyError: string | undefined;
-      try {
-        await gateway.settleCashout({
-          ...bet,
-          multiplier: greedy,
-          payout: (BigInt(betAmount) * BigInt(greedy)) / 100n
-        });
-      } catch (error: unknown) {
-        greedyError = error instanceof Error ? error.message : String(error);
-      }
-      expect(greedyError ?? "no error").toContain("CashoutAboveCrash");
-
-      // the outcome itself is paid, which is the whole point of the grace. The chain's
-      // recorded value is the one that counts, and it must be what was derived here.
+      // the chain's recorded crash point is the one that counts, and it must be what was
+      // derived here
       const roundAccount = (bettorProgram.account as unknown as {
         gameRound: {
           fetch(address: PublicKey, commitment: string): Promise<{ crashMultiplier: number }>;
@@ -770,16 +782,56 @@ describeChain("solana gateway against a local validator", () => {
         await roundAccount.fetch(roundPublicKey(programId, roundId), "confirmed")
       ).crashMultiplier;
       expect(recorded).toBe(derivation.crashMultiplier);
-      const outcome = recorded;
+      expect(outcome).toBe(recorded);
+
+      // A bet whose target the round never reached is lost, and the crash must not turn it
+      // into a win. This is the bet that makes the window worth having: without this check
+      // the highest target anyone could think of would always win, by waiting.
+      const lostBet = {
+        roundId,
+        player: unreachable.publicKey.toBase58(),
+        betId: betPublicKey(programId, roundId, unreachable.publicKey).toBase58(),
+        amount: BigInt(betAmount),
+        elapsedMs
+      };
+      let unreachableError: string | undefined;
+      try {
+        await gateway.settleCashout({
+          ...lostBet,
+          multiplier: outcome,
+          payout: (BigInt(betAmount) * BigInt(outcome)) / 100n
+        });
+      } catch (error: unknown) {
+        unreachableError = error instanceof Error ? error.message : String(error);
+      }
+      expect(unreachableError ?? "no error").toContain("CashoutTargetNotReached");
+      expect((await gateway.getBetState?.(roundId, lostBet.player))?.claimed).toBe(false);
+
+      // and the ceiling is the crash point, so a payout above it is refused even for a bet
+      // whose target was reached
+      let greedyError: string | undefined;
+      try {
+        await gateway.settleCashout({
+          ...bet,
+          multiplier: Math.round(outcome * 1.1),
+          payout: (BigInt(betAmount) * BigInt(Math.round(outcome * 1.1))) / 100n
+        });
+      } catch (error: unknown) {
+        greedyError = error instanceof Error ? error.message : String(error);
+      }
+      expect(greedyError ?? "no error").toContain("InvalidAutoCashout");
+
+      // a target the round did reach is paid, which is the whole point of the window
       await gateway.settleCashout({
         ...bet,
-        multiplier: outcome,
-        payout: (BigInt(betAmount) * BigInt(outcome)) / 100n
+        multiplier: target,
+        payout: (BigInt(betAmount) * BigInt(target)) / 100n
       });
       const claimed = await gateway.getBetState?.(roundId, bet.player);
       expect(claimed?.claimed).toBe(true);
-      expect(claimed?.cashedOutMultiplier).toBe(outcome);
-      expect(claimed?.payout).toBe((BigInt(betAmount) * BigInt(outcome)) / 100n);
+      expect(claimed?.cashedOutMultiplier).toBe(target);
+      expect(claimed?.payout).toBe((BigInt(betAmount) * BigInt(target)) / 100n);
+
 
       // and it cannot be taken twice
       let repeatError: string | undefined;
@@ -795,9 +847,11 @@ describeChain("solana gateway against a local validator", () => {
       expect(repeatError ?? "no error").toContain("BetAlreadyClaimed");
 
 
-      // finalizing still settles the accounting correctly with a late payout in it
+      // finalizing still settles the accounting correctly with a late payout in it. The
+      // lost bet was never cashed out, so its stake is still reserved until settlement
+      // releases it, and the house keeps it.
       const beforeFinalize = await gateway.getBankrollState();
-      expect(beforeFinalize.bankroll.activeWagerReserve).toBe(0n);
+      expect(beforeFinalize.bankroll.activeWagerReserve).toBe(BigInt(betAmount));
       await gateway.finalizeRound({
         roundId,
         revealedSeed: serverSeed,
@@ -807,7 +861,7 @@ describeChain("solana gateway against a local validator", () => {
       });
       const settled = await gateway.getRoundState(roundId);
       expect(settled?.status).toBe("settled");
-      expect(settled?.totalPayout).toBe((BigInt(betAmount) * BigInt(outcome)) / 100n);
+      expect(settled?.totalPayout).toBe((BigInt(betAmount) * BigInt(target)) / 100n);
       const afterFinalize = await gateway.getBankrollState();
       expect(afterFinalize.bankroll.activeWagerReserve).toBe(0n);
       expect(afterFinalize.bankroll.activeProfitReserve).toBe(0n);

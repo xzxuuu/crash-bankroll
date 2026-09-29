@@ -219,6 +219,16 @@ pub fn settle_cashout(
         CrashBankrollError::InvalidTickSemantics
     );
     if crashed {
+        // Capping the payout at the outcome is not on its own enough. A bet whose target
+        // is above the outcome never reached its target, so the player lost that bet, and
+        // letting them take the outcome anyway means the highest target always wins: set
+        // a target nothing will reach, wait for the crash, and collect. A target at or
+        // below the crash point was genuinely reached on the way there, which is the only
+        // thing this window is for.
+        require!(
+            ctx.accounts.user_bet.auto_cashout <= ctx.accounts.round.crash_multiplier,
+            CrashBankrollError::CashoutTargetNotReached
+        );
         require!(
             multiplier <= ctx.accounts.round.crash_multiplier,
             CrashBankrollError::CashoutAboveCrash
