@@ -7,7 +7,7 @@ import postgres, { type Sql } from "postgres";
 import type { BankrollState } from "@crash/shared";
 
 import { playerLabel, toBankrollState } from "./persistence.js";
-import { serializeJson } from "./serialization.js";
+import { parseJson, serializeJson } from "./serialization.js";
 import type {
   BankrollSnapshotRecord,
   BetIngestionResult,
@@ -94,7 +94,14 @@ export class PostgresPersistence implements Persistence {
       return;
     }
     const migration = await readFile(this.migrationPath, "utf8");
-    await this.sql.unsafe(migration, [], { prepare: false });
+    // The transaction belongs to the driver. The migration is a single multi statement
+    // script, and postgres.js refuses one that carries its own BEGIN or COMMIT unless it
+    // owns a dedicated connection: with the default pool of ten, a migration that opened
+    // its own transaction fails startup outright. Letting the driver hold the transaction
+    // keeps the migration atomic and lets it run on any connection in the pool.
+    await this.sql.begin(async (transaction) => {
+      await transaction.unsafe(migration, [], { prepare: false });
+    });
   }
 
   public async close(): Promise<void> {
@@ -260,7 +267,7 @@ export class PostgresPersistence implements Persistence {
         if (existingBet[0] === undefined) {
           throw new Error("Bet event references a missing persisted bet");
         }
-        assertBetEventPayload(existingEvent[0]?.payload, input);
+        assertBetEventPayload(readPayload(existingEvent[0]?.payload), input);
         const bet = withBetEventFields(rowToBet(existingBet[0]), input);
         assertMatchingBet(bet, input);
         return { bet, created: false };
@@ -477,6 +484,21 @@ function assertMatchingBet(bet: BetRecord, input: BetPlacedPersistenceInput): vo
   }
   if (bet.reservedProfit !== undefined && bet.reservedProfit !== input.reservedProfit) {
     throw new Error("Bet event reserve conflicts with persisted bet");
+  }
+}
+
+// A jsonb column arrives as the text postgres stores, not as an object, so a replayed
+// event has to be parsed before it can be compared. Reading it as an object instead makes
+// every replay look malformed, which turns a duplicate chain event into a hard failure
+// rather than the no-op the idempotency marker exists to make it.
+function readPayload(value: unknown): unknown {
+  if (typeof value !== "string") {
+    return value;
+  }
+  try {
+    return parseJson(value);
+  } catch {
+    return undefined;
   }
 }
 

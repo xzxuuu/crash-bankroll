@@ -11,16 +11,20 @@ const migration = (): string =>
     "utf8"
   );
 
+// Scanning the source for table names catches a query against a table the migration never
+// creates. The comments are stripped first, because prose about a driver reads much like
+// sql to a regular expression, and a test that fails on a rewritten comment is a test that
+// teaches the next person to avoid writing the explanation.
 const persistence = (): string =>
-  readFileSync(
-    fileURLToPath(new URL("../src/postgres-persistence.ts", import.meta.url)),
-    "utf8"
-  );
+  readFileSync(fileURLToPath(new URL("../src/postgres-persistence.ts", import.meta.url)), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
 
-// The production persistence layer has no tests of its own, because nothing here can run a
-// database. What can be checked is the schema it depends on. These are the constraints its
-// correctness rests on, and each one failing is silent: the code carries on and the damage
-// only shows up as a duplicated payout or a bet that cannot be found.
+// The schema is checked here by reading it, which holds whether or not a database is
+// available. Each constraint below is one the layer's correctness rests on, and each one
+// failing is silent: the code carries on and the damage only shows up as a duplicated
+// payout or a bet that cannot be found. postgres-persistence.integration.test.ts runs the
+// same schema against a real database and is the stronger of the two.
 describe("the schema the postgres persistence depends on", () => {
   it("has a table for every one the persistence layer writes to", () => {
     const created = new Set(

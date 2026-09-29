@@ -10,15 +10,22 @@ outcome can never be front-run against them.
 
 ## Layout
 
-`postgres-persistence.ts` is the production data store and there is no database in this
-repository, so its queries are never executed. What is covered is everything between them
-and the engine, because each of those failures is silent.
+`postgres-persistence.ts` is the production data store, and its queries are run against a
+real postgres by `scripts/local-chain/postgres-e2e.sh`, which starts a throwaway cluster on
+a free port and throws it away afterwards. Set `TEST_DATABASE_URL` instead to point it at a
+database you already have. A stubbed client can only show that a statement was written the
+way it was meant to be; a database is what says whether it is accepted, whether a
+transaction really rolls back, and whether two connections racing one bet produce one bet.
+That distinction earned its keep immediately: the first run against a real server found that
+the API could not have started at all, and that every replayed bet event raised an error
+instead of being recognised as a duplicate. Both are described below.
 
-Reading a row back is where a wrong column does the most damage, so the mapping is pinned
-column by column against a stand in client. A lamport amount larger than a safe integer has
-to survive the round trip exactly, because that is the reason it is a bigint at all, while a
-round id or a multiplier past the safe range is refused, because there is no exact way to
-keep one and carrying on would mean a round that is not the round.
+Around those queries, the mapping from row to record is pinned column by column against a
+stand in client, which runs without a database and so stays part of the default suite.
+Reading a row back is where a wrong column does the most damage, so a lamport amount larger
+than a safe integer has to survive the round trip exactly, because that is the reason it is
+a bigint at all, while a round id or a multiplier past the safe range is refused, because
+there is no exact way to keep one and carrying on would mean a round that is not the round.
 
 The idempotency around a replayed chain event is covered the same way, and it is the part
 worth having covered. Every write path ends in an `on conflict`, so a replay falls through
@@ -27,12 +34,25 @@ twice. A replay whose payload or whose bet disagrees with what is stored is refu
 than accepted, which is the only thing stopping a replayed event from redefining a bet
 players have already seen.
 
-The schema underneath is pinned too, since each constraint the layer relies on failing is
-also quiet: the `on conflict` clauses are only no-ops because the unique constraints they
-name exist, and a settlement is bound to its bet by a composite foreign key that is the
-only thing refusing a payout attached to the wrong round, player or amount. The status
-constraint is pinned because the engine maps a voided round to settled before it writes,
-and anything added to the engine later has to follow it there.
+The schema underneath is pinned by reading it, since each constraint the layer relies on
+failing is also quiet: the `on conflict` clauses are only no-ops because the unique
+constraints they name exist, and a settlement is bound to its bet by a composite foreign key
+that is the only thing refusing a payout attached to the wrong round, player or amount. The
+status constraint is pinned because the engine maps a voided round to settled before it
+writes, and anything added to the engine later has to follow it there. The real database
+run is what proves the same statements hold against postgres rather than against our reading
+of them.
+
+What the real database found is worth recording, because both failures were invisible to
+everything else. The migration opened and closed its own transaction, and postgres.js
+refuses a multi statement script that carries its own `BEGIN` on anything but a dedicated
+connection, so with the default pool of ten the migration raised `UNSAFE_TRANSACTION` and
+the API could not start. The migration no longer carries transaction control and the driver
+holds the transaction instead, which keeps it atomic and works on any connection in the pool.
+Separately, a `jsonb` column comes back from postgres.js as text rather than as an object,
+so the replay path compared a string against fields and called every duplicate malformed,
+turning the duplicate the idempotency marker exists to absorb into a hard failure. The stored
+payload is parsed before it is compared.
 
 | Path | What lives there |
 | --- | --- |
@@ -41,7 +61,7 @@ and anything added to the engine later has to follow it there.
 | `apps/web` | Next.js client |
 | `packages/shared` | Crash math, tick-proof messages, cross-language test vectors |
 | `scripts` | Operator tooling, including the stranded-round void tool |
-| `scripts/local-chain` | Local validator harness and devnet deployment scripts |
+| `scripts/local-chain` | Local validator harness, postgres e2e harness, and devnet deployment scripts |
 
 ## The program
 

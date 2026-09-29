@@ -1,4 +1,7 @@
-BEGIN;
+-- No BEGIN or COMMIT here. The migration is run inside a transaction the driver owns, so
+-- the schema either lands whole or not at all, and the statements are free to run on a
+-- pooled connection. A migration that opened its own transaction would be refused by
+-- postgres.js on any pool larger than one connection, which is the default.
 
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version INTEGER PRIMARY KEY,
@@ -115,4 +118,3 @@ INSERT INTO schema_migrations (version)
 VALUES (1)
 ON CONFLICT (version) DO NOTHING;
 
-COMMIT;
