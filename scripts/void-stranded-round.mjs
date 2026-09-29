@@ -249,7 +249,13 @@ const main = async () => {
     );
   }
   let voidableAt;
-  if (hasTiming) {
+  if (voidableWithoutGrace) {
+    // Checked before the grace, not after. A crashed round that holds no wagers is closed
+    // to further bets, so the program voids it at once, and taking the grace branch first
+    // because the round happens to carry a start timestamp would leave the tool refusing
+    // for an hour what the chain accepts immediately.
+    voidableAt = Math.floor(Date.now() / 1_000);
+  } else if (hasTiming) {
     // The program measures the grace against the chain clock, so the check has to
     // as well. Using the operator's own clock refuses a legitimate void when the
     // machine is behind, and sends a doomed transaction when it is ahead.
@@ -267,8 +273,6 @@ const main = async () => {
         `voidable at ${new Date(voidableAt * 1_000).toISOString()}`
       );
     }
-  } else if (voidableWithoutGrace) {
-    voidableAt = Math.floor(Date.now() / 1_000);
   } else if (args.initializeTiming === true) {
     await instructionsOf(program).initializeRoundTiming(new BN(roundId))
       .accountsStrict({

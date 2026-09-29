@@ -193,6 +193,14 @@ at the boundary.
 
 ## Devnet
 
+The current build is deployed to devnet and the post crash payout path has been run there
+against a public cluster, not only a local validator: a bet whose target the round reached
+is paid after the crash, and a bet whose target it never reached is refused. That second
+case is the one that matters, because it is the difference between the window paying a
+player who is owed and handing the house a win to anyone patient enough to want it.
+
+
+
 ```sh
 ./scripts/local-chain/devnet-deploy.sh
 ./scripts/local-chain/devnet-upgrade-void.sh

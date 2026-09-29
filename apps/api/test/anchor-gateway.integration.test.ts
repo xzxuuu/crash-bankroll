@@ -671,17 +671,20 @@ describeChain("solana gateway against a local validator", () => {
       [Buffer.from("house-vault"), housePool.toBuffer()],
       programId
     )[0];
-    // Size the bets against the pool rather than fixing an amount. The program reserves
-    // profit per bet and refuses anything above one percent of the pool's stake, so a hard
-    // coded bet only works on a pool that happens to be large enough. Scaling keeps the
-    // test meaningful on a small cluster, where the unreachable target is the binding
-    // constraint because it is the one that reserves the most.
+    // Size the bets against the pool rather than fixing an amount. The program checks the
+    // reserved profit of each bet against one percent of the pool's stake, and that check
+    // is per bet rather than across the round, so each bet has to fit on its own. The
+    // unreachable target is the binding one because it reserves the most. Half a percent
+    // each leaves the two of them inside the limit together.
     const staked = (await gateway.getBankrollState()).bankroll.totalSolStaked;
-    const perBetProfitBps = 300n;
-    const affordableStake = (staked * perBetProfitBps) / 10_000n;
-    const perBetStake = (affordableStake * 100n) / BigInt(unreachableTarget - 100);
+    const perBetProfitBps = 50n;
+    const affordableProfit = (staked * perBetProfitBps) / 10_000n;
+    const perBetStake = (affordableProfit * 100n) / BigInt(unreachableTarget - 100);
     const betAmount = Number(perBetStake < 20_000_000n ? perBetStake : 20_000_000n);
     expect(betAmount).toBeGreaterThan(0);
+    // enough to cover the bet and the fee on it, rather than a fixed amount that a small
+    // pool does not need and a nearly empty treasury cannot spare
+    const playerFunding = Number(betAmount) * 2 + 10_000_000;
 
     try {
       expect(outcome).toBeGreaterThan(target);
@@ -691,12 +694,12 @@ describeChain("solana gateway against a local validator", () => {
           SystemProgram.transfer({
             fromPubkey: authority.publicKey,
             toPubkey: bettor.publicKey,
-            lamports: 400_000_000
+            lamports: playerFunding
           }),
           SystemProgram.transfer({
             fromPubkey: authority.publicKey,
             toPubkey: unreachable.publicKey,
-            lamports: 400_000_000
+            lamports: playerFunding
           })
         ),
         [authority]
