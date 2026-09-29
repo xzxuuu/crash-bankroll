@@ -100,7 +100,13 @@ const VOID_ROUND_GRACE_MS = 3_600_000;
 const PRE_CRASH_CASHOUT_PASSES = 3;
 const POST_CRASH_CASHOUT_PASSES = 3;
 const POST_CRASH_CASHOUT_BET_SCAN = 512;
-const POST_CRASH_CASHOUT_POLL_MS = 250;
+const POST_CRASH_CASHOUT_POLL_MS = 500;
+// bounded as well as timed, because this runs while the round is open for settlement and every
+// later round waits behind it. At 500ms with a chain read each time, twenty polls is ten
+// seconds of the deadline spent on about forty requests, which a rate limited endpoint can
+// actually answer. The bound is normally satisfied on the first check, since the round
+// crashed at the multiplier the target sits at or below.
+const POST_CRASH_CASHOUT_MAX_POLLS = 20;
 const AUTO_CASHOUT_RETRY_MAX_MS = 30_000;
 
 export class EngineError extends Error {
@@ -1321,7 +1327,10 @@ export class CrashEngine {
     // at the boundary and would either strand a payout or wait for a multiplier the round
     // never reached.
     const chainDeadline = deadline;
-    while (remaining().length > 0 && Date.now() < chainDeadline) {
+    for (let poll = 1; poll <= POST_CRASH_CASHOUT_MAX_POLLS; poll += 1) {
+      if (remaining().length === 0 || Date.now() >= chainDeadline) {
+        break;
+      }
       const due = remaining();
       const required = due.reduce((highest, target) => Math.max(highest, target.autoCashout), 0);
       const elapsedMs = await this.tickElapsedMs(roundId);

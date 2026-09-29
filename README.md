@@ -184,6 +184,11 @@ run and so never reached the queue. Before reporting a player unpaid it asks the
 since a stored bet can lag a payout that actually landed, and it never lets a failed
 payout stop the round from closing.
 
+That wait is bounded in polls as well as in time, because it runs while the round is open
+for settlement and every later round waits behind it. Polling the chain on a deadline alone
+allowed about eighty iterations and a hundred and sixty requests inside twenty seconds,
+which a rate limited endpoint cannot answer while the pool is waiting on it.
+
 Waiting for the chain to allow a payout is bounded in real time, not on the engine clock,
 because the program will not pay a target until its tick bound has reached it and that
 bound runs on the chain clock. A deadline on any other clock either gives up before the
