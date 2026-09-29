@@ -220,6 +220,22 @@ export class PostgresPersistence implements Persistence {
     return rows.map(rowToBet);
   }
 
+  public async getOpenBet(roundId: number, player: string): Promise<BetRecord | undefined> {
+    // The unique index on (round_id, player) answers this without touching the round's
+    // other bets, which is what a scan of the round would have to do.
+    const rows = await this.sql<BetRow[]>`
+      select id, round_id, player, player_label, amount,
+             auto_cashout, reserved_profit, cashed_out_multiplier, payout, claimed, created_at, updated_at
+      from bets
+      where round_id = ${roundId}
+        and player = ${player}
+        and cashed_out_multiplier is null
+      limit 1
+    `;
+    const row = rows[0];
+    return row === undefined ? undefined : rowToBet(row);
+  }
+
   public async getBet(betId: string): Promise<BetRecord | undefined> {
     const rows = await this.sql<BetRow[]>`
       select id, round_id, player, player_label, amount,

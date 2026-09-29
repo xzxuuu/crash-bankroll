@@ -2234,16 +2234,18 @@ export class CrashEngine {
     roundId: number,
     player: string
   ): Promise<BetRecord | undefined> {
-    let local = (await this.persistence.listBets(roundId, 200)).find(
-      (bet) => bet.player === player && bet.cashedOutMultiplier === undefined
-    );
+    // Asked by the pair rather than by scanning the round. The round's bet list comes back
+    // newest first, so a player who bet early in a busy round was invisible to a scan, and
+    // the result was BET_NOT_FOUND for a bet that was on chain and owed. The mock gateway
+    // has no chain lookup to fall back on, which is how the engine tests would have caught
+    // it; the anchor gateway would have re-imported the bet with a fresh createdAt, so the
+    // same request would have behaved differently on each chain.
+    let local = await this.persistence.getOpenBet(roundId, player);
     if (local !== undefined) {
       const pending = this.pendingBetIntakes.get(local.id);
       if (pending !== undefined && pending.size > 0) {
         await Promise.all(pending);
-        local = (await this.persistence.listBets(roundId, 200)).find(
-          (bet) => bet.player === player && bet.cashedOutMultiplier === undefined
-        );
+        local = await this.persistence.getOpenBet(roundId, player);
       }
       if (local !== undefined) {
         return local;

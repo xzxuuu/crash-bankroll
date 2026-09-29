@@ -243,6 +243,36 @@ describePostgres("postgres persistence against a real database", () => {
     expect(paged).toContain("bet-0000");
   });
 
+  it("finds one player's open bet without reading the rest of the round", async () => {
+    // A cashout request asks for this player's bet in this round. Asking by scanning the
+    // round misses anyone who bet early, because the bet list is newest first, and a unique
+    // index on (round_id, player) is what answers it directly.
+    await persistence.createRound(round(), "event-round-1");
+    const early = await persistence.ingestBetPlaced(betInput({ betId: "early", player: "early" }));
+    expect(early.created).toBe(true);
+    for (let index = 0; index < 250; index += 1) {
+      await persistence.ingestBetPlaced(
+        betInput({ betId: `later-${index}`, player: `later-${index}`, eventId: `event-${index}` })
+      );
+    }
+
+    const found = await persistence.getOpenBet(1, "early");
+    expect(found?.id).toBe("early");
+    // the scan it replaces genuinely cannot see this bet
+    const page = await persistence.listBets(1, 200, 0);
+    expect(page.some((bet) => bet.player === "early")).toBe(false);
+    expect(await persistence.getOpenBet(1, "nobody")).toBeUndefined();
+  });
+
+  it("does not offer a settled bet as open", async () => {
+    await persistence.createRound(round(), "event-round-1");
+    const ingested = await persistence.ingestBetPlaced(betInput());
+    expect((await persistence.getOpenBet(1, "player-1"))?.id).toBe("bet-1");
+    await persistence.settleBet(settledBet(ingested.bet));
+    // a second request for the same player must not find a bet that is already paid
+    expect(await persistence.getOpenBet(1, "player-1")).toBeUndefined();
+  });
+
   it("settles a bet once and does not pay it twice", async () => {
     await persistence.createRound(round(), "event-round-1");
     const ingested = await persistence.ingestBetPlaced(betInput());

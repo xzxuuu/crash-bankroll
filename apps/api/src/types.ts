@@ -171,6 +171,11 @@ export interface Persistence {
     offset?: number
   ): Promise<readonly BetRecord[]>;
   getBet(betId: string): Promise<BetRecord | undefined>;
+  // A player's open bet in a round, found by the pair rather than by scanning the round.
+  // A round's bet list is ordered newest first, so scanning it for a player who bet early
+  // misses them on a busy round, and the unique index on (round_id, player) is the cheap
+  // way to ask the actual question.
+  getOpenBet(roundId: number, player: string): Promise<BetRecord | undefined>;
   createBet(bet: BetRecord): Promise<void>;
   ingestBetPlaced(input: BetPlacedPersistenceInput): Promise<BetIngestionResult>;
   settleBet(input: CreateSettlementInput): Promise<SettlementPersistenceResult>;

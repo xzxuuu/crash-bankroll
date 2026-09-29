@@ -196,6 +196,15 @@ export class MemoryPersistence implements Persistence {
     return values.map(cloneBet);
   }
 
+  public async getOpenBet(roundId: number, player: string): Promise<BetRecord | undefined> {
+    for (const bet of this.bets.values()) {
+      if (bet.roundId === roundId && bet.player === player && bet.cashedOutMultiplier === undefined) {
+        return cloneBet(bet);
+      }
+    }
+    return undefined;
+  }
+
   public async getBet(betId: string): Promise<BetRecord | undefined> {
     const bet = this.bets.get(betId);
     return bet === undefined ? undefined : cloneBet(bet);

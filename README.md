@@ -34,6 +34,12 @@ twice. A replay whose payload or whose bet disagrees with what is stored is refu
 than accepted, which is the only thing stopping a replayed event from redefining a bet
 players have already seen.
 
+A player's own bet is fetched by the pair rather than by scanning their round. The round's
+bet list comes back newest first, so a scan misses anyone who bet early on a busy round, and
+a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain and owed. The
+unique index on `(round_id, player)` is the cheap way to ask the question that is actually
+being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
+
 `listBets` takes an offset as well as a limit, and the order is stable by id as well as
 creation time. The engine reads a whole round in pages rather than accepting one window,
 because the two places that read a round back are both looking for the bet placed first and

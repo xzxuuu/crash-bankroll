@@ -2543,6 +2543,91 @@ describe("crash engine", () => {
     }
   });
 
+  it("cashes out a player who bet early in a busy round", async () => {
+    // A cashout request is answered by finding that player's bet in the round. Asking by
+    // scanning the round fails for anyone who bet early, because the round's bets come back
+    // newest first, so a bet placed before 200 others is not in the page the scan looks at.
+    // The player is then told no bet was found for a bet that is on chain and owed, and on
+    // the anchor gateway the same request would instead re-import the bet with a fresh
+    // createdAt, so the same player gets a different answer depending on the chain.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `busy-${id++}`
+    });
+    const secret = randomBytes(32);
+    const earlyPlayer = encodeBase58(ed25519.getPublicKey(secret));
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      // the player who will ask to cash out bets first
+      gateway.emitBetPlaced({
+        roundId: 0,
+        player: earlyPlayer,
+        amount: 1_000_000n,
+        // a target above anything this round reaches, so the crash never triggers it and
+        // this is only about a manual cashout finding the bet
+        autoCashout: 10_000,
+        reservedProfit: 0n,
+        betId: "early-bet",
+        signature: encodeBase58(new Uint8Array(64).fill(61)),
+        slot: 1
+      });
+      await flush();
+      // then a crowd of later bets, enough to push theirs out of a page
+      for (let index = 0; index < 250; index += 1) {
+        const playerBytes = new Uint8Array(32);
+        playerBytes[0] = 4;
+        playerBytes.set(new TextEncoder().encode(`crowd-${index}`).slice(0, 31), 1);
+        const signatureBytes = new Uint8Array(64);
+        signatureBytes.set(new TextEncoder().encode(`c-${index}`).slice(0, 64), 0);
+        gateway.emitBetPlaced({
+          roundId: 0,
+          player: encodeBase58(playerBytes),
+          amount: 1_000n,
+          autoCashout: 10_000,
+          reservedProfit: 0n,
+          betId: `crowd-${index}`,
+          signature: encodeBase58(signatureBytes),
+          slot: 2 + index
+        });
+      }
+      await flush();
+      await scheduler.advance(1_000);
+
+      // a scan of the newest page genuinely cannot see this player's bet
+      const page = await persistence.listBets(0, 200, 0);
+      expect(page.some((bet) => bet.id === "early-bet")).toBe(false);
+      // asking by the pair does
+      expect((await persistence.getOpenBet(0, earlyPlayer))?.id).toBe("early-bet");
+
+      const result = await engine.processCashout(
+        signedCashout(0, clock.now(), earlyPlayer, secret, "early-nonce-0001")
+      );
+      expect(result.ok).toBe(true);
+      expect((await persistence.getBet("early-bet"))?.cashedOutMultiplier).toBe(100);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("reads a whole round of bets rather than a window of them", async () => {
     // The engine rebuilds who is owed from stored bets, and that read is looking for the bet
     // that was placed first and is still unpaid. A read that returns only the newest page
