@@ -114,11 +114,17 @@ serve.
 
 It does not yet wait the pause out, and that gap is worth being explicit about. A pause
 landing between rounds makes the next commit fail, and the engine's lifecycle error path
-clears the timer and never recovers, so lifting the pause needs a restart. Making the
-engine reschedule itself instead was tried and backed out: the engine holds a single timer
-and `schedule` clears whatever was pending, so a retry scheduled alongside anything else is
-silently dropped. Any deferral has to be built on more than one timer, which is a change to
-a core mechanism rather than a patch to this one.
+clears its timers and never recovers, so lifting the pause needs a restart.
+
+Two attempts at the deferral were built and backed out, and what they turned up is worth
+more than the patch. The engine held a single timer and `schedule` cleared whatever was
+pending, so a retry scheduled alongside anything else was silently dropped, and the crash
+drain retry and the active tick contend for that one slot. Timers are a set now, which
+fixes the drop, and every callback is already guarded on the engine phase so one firing
+late is a no-op. But reviving timers that were being dropped let the duplicated retry loops
+pile up, and settlement then stalled on the state queue. So the timers were left correct and
+the deferral stayed out, because it needs the retries idempotent before it can rest on
+them. That is the order to do this in, not the reverse.
 
 ## The engine
 

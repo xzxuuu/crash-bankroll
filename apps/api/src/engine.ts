@@ -155,7 +155,11 @@ export class CrashEngine {
   private readonly pendingBetIntakes = new Map<string, Set<Promise<void>>>();
   private readonly pendingBetEvents: ChainBetPlacedEvent[] = [];
   private phase: EnginePhase = "stopped";
-  private timer: TimerHandle | undefined;
+  // Timers are a set rather than a single handle. Every callback is guarded on the engine
+  // phase, so one that fires late is a no-op, while a single slot meant that scheduling
+  // anything while a timer was already pending silently dropped the first: the crash drain
+  // retry and the active tick contend for it, and one of them would vanish without a trace.
+  private readonly timers = new Set<TimerHandle>();
   private stateQueue: Promise<void> = Promise.resolve();
   private manualCashoutQueue: Promise<void> = Promise.resolve();
   private unsubscribeGateway: (() => void) | undefined;
@@ -2260,18 +2264,20 @@ export class CrashEngine {
   }
 
   private schedule(delayMs: number, callback: () => void): void {
-    this.clearTimer();
-    this.timer = this.scheduler.setTimeout(() => {
-      this.timer = undefined;
+    const handle: TimerHandle = this.scheduler.setTimeout(() => {
+      this.timers.delete(handle);
       callback();
     }, Math.max(0, delayMs));
+    this.timers.add(handle);
   }
 
+  // Cancels everything, which is what stopping and a lifecycle failure mean. Rescheduling
+  // a single timer deliberately is the thing that used to lose the other one.
   private clearTimer(): void {
-    if (this.timer !== undefined) {
-      this.scheduler.clearTimeout(this.timer);
-      this.timer = undefined;
+    for (const handle of this.timers) {
+      this.scheduler.clearTimeout(handle);
     }
+    this.timers.clear();
   }
 
   private queueStateTask(task: () => Promise<void>): void {

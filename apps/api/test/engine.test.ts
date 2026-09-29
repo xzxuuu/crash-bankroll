@@ -918,6 +918,52 @@ describe("crash engine", () => {
     }
   });
 
+  it("reports a paused pool as not serving, and stops saying so when it is lifted", async () => {
+    // A pause is an operator action, not a fault. The pool takes no bets, no deposits and no
+    // new rounds while paused, so an engine that reported itself healthy would be sending
+    // players somewhere that cannot serve them. Settlement and cashouts keep running, which
+    // is deliberate: a pause stops new risk rather than freezing players who are owed.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS);
+    const gateway = new MockGateway({ now: () => clock.now() });
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence: new MemoryPersistence(),
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `paused-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      expect((await engine.getOperationalStatus()).problems).not.toContain("pool_paused");
+
+      gateway.setPaused(true);
+      const paused = await engine.getOperationalStatus();
+      expect(paused.problems).toContain("pool_paused");
+      // the pause is the reason, not a symptom of the engine having broken
+      expect(paused.problems).not.toContain("engine_phase_error");
+      expect(engine.currentPhase).not.toBe("error");
+
+      gateway.setPaused(false);
+      const resumed = await engine.getOperationalStatus();
+      expect(resumed.problems).not.toContain("pool_paused");
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("flags solvency and reserve problems in the operational status", async () => {
     const { engine, scheduler, gateway } = await harness();
     try {
