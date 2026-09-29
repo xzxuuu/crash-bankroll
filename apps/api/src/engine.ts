@@ -2016,6 +2016,11 @@ export class CrashEngine {
       throw new EngineError("ROUND_CHANGED", "Round changed before settlement completed");
     }
     const settledAt = this.clock.now();
+    // A bet that failed before the crash is recorded as unpaid while the engine retries
+    // it, and the post crash sweep is what finally pays it. Leaving the earlier entry
+    // behind would report a player who has been paid as still owed, which is the one thing
+    // that report is not allowed to do.
+    this.unpaidAutoCashouts.delete(bet.id);
     const updatedBet: BetRecord = {
       ...bet,
       cashedOutMultiplier: multiplier,

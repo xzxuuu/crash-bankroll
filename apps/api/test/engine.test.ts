@@ -877,6 +877,101 @@ describe("crash engine", () => {
     }
   });
 
+  it("pays a cashout that missed the open round, once the crash allows it", async () => {
+    // A cashout that cannot land while the round is live is the case the post crash sweep
+    // exists for. This gateway refuses every payout until the round has crashed, which is
+    // the same thing the program did before it accepted a cashout after a crash.
+    class OpenRoundOnlyGateway extends MockGateway {
+      public refusals = 0;
+
+      public override async settleCashout(
+        input: Parameters<MockGateway["settleCashout"]>[0]
+      ): Promise<ChainConfirmation> {
+        const state = await this.getRoundState(input.roundId);
+        if (state?.status === "active") {
+          this.refusals += 1;
+          throw new Error("the round is still open");
+        }
+        return super.settleCashout(input);
+      }
+    }
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(
+      chain.get(0),
+      appConfig.HOUSE_EDGE_BPS,
+      60_000
+    );
+    const gateway = new OpenRoundOnlyGateway();
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `post-crash-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      const bet = "missed-the-window";
+      gateway.emitBetPlaced({
+        roundId: 0,
+        player: encodeBase58(new Uint8Array(32).fill(41)),
+        amount: 1_000_000n,
+        autoCashout: 100,
+        reservedProfit: 0n,
+        betId: bet,
+        signature: encodeBase58(new Uint8Array(64).fill(41)),
+        slot: 2
+      });
+      await flush();
+      await scheduler.advance(500);
+
+      const live = engine.currentRound;
+      await scheduler.advance(Math.max(0, (live?.crashAt ?? 0) - (live?.startAt ?? 0)) + 1);
+      await flush();
+      // the crash is held while the payout is owed, then proceeds once the hold expires
+      expect(engine.currentRoundState?.status).toBe("active");
+      await scheduler.advance(appConfig.CRASH_DRAIN_MAX_HOLD_MS + appConfig.CRASH_DRAIN_RETRY_MS + 50);
+      await flush();
+      expect(engine.currentRoundState?.status).toBe("crashed");
+      // the round really was open when the engine tried to pay, so this is the missed
+      // window and not a case that would have been paid anyway
+      expect(gateway.refusals).toBeGreaterThan(0);
+      expect((await persistence.getBet(bet))?.cashedOutMultiplier).toBeUndefined();
+
+      await scheduler.advance(appConfig.SETTLEMENT_MS + 1_000);
+      for (let step = 0; step < 20; step += 1) {
+        await scheduler.advance(1_000);
+        await flush();
+        if ((await persistence.getBet(bet))?.cashedOutMultiplier !== undefined) {
+          break;
+        }
+      }
+
+      // the sweep pays it after the crash rather than writing it off
+      const paid = await persistence.getBet(bet);
+      expect(paid?.cashedOutMultiplier).toBe(100);
+      expect(paid?.payout).toBe(1_000_000n);
+      const status = await engine.getOperationalStatus();
+      expect(status.unpaidCashouts).toEqual([]);
+      expect(status.writtenOffCashouts).toBe(0);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("keeps an unpaid auto cashout visible because settlement will not pay it", async () => {
     class RejectingCashoutGateway extends MockGateway {
       public override async settleCashout(): Promise<never> {
