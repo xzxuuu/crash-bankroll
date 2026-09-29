@@ -116,15 +116,18 @@ It does not yet wait the pause out, and that gap is worth being explicit about. 
 landing between rounds makes the next commit fail, and the engine's lifecycle error path
 clears its timers and never recovers, so lifting the pause needs a restart.
 
-Two attempts at the deferral were built and backed out, and what they turned up is worth
-more than the patch. The engine held a single timer and `schedule` cleared whatever was
-pending, so a retry scheduled alongside anything else was silently dropped, and the crash
-drain retry and the active tick contend for that one slot. Timers are a set now, which
-fixes the drop, and every callback is already guarded on the engine phase so one firing
-late is a no-op. But reviving timers that were being dropped let the duplicated retry loops
-pile up, and settlement then stalled on the state queue. So the timers were left correct and
-the deferral stayed out, because it needs the retries idempotent before it can rest on
-them. That is the order to do this in, not the reverse.
+An attempt at the deferral was built and backed out. The engine held a single timer and
+`schedule` cleared whatever was pending, so a retry scheduled alongside anything else was
+silently dropped; timers are a set now, and every callback is already guarded on the engine
+phase so one firing late is a no-op. The deferral still stalled settlement on the state
+queue once the drop was out of the way, and that stall was never fully diagnosed.
+
+An earlier note here blamed the drop for masking duplicated retry loops. That was wrong,
+and reading the code says so: the crash drain retry keeps its own handle and its own guard,
+so it never shared the single slot, and the active tick reschedules exactly one successor
+per fire. Both loops are already idempotent. The stall is something else and remains
+unknown, which is the honest reason this is still open rather than a solved problem with
+an unfinished patch.
 
 ## The engine
 
