@@ -671,7 +671,17 @@ describeChain("solana gateway against a local validator", () => {
       [Buffer.from("house-vault"), housePool.toBuffer()],
       programId
     )[0];
-    const betAmount = 20_000_000;
+    // Size the bets against the pool rather than fixing an amount. The program reserves
+    // profit per bet and refuses anything above one percent of the pool's stake, so a hard
+    // coded bet only works on a pool that happens to be large enough. Scaling keeps the
+    // test meaningful on a small cluster, where the unreachable target is the binding
+    // constraint because it is the one that reserves the most.
+    const staked = (await gateway.getBankrollState()).bankroll.totalSolStaked;
+    const perBetProfitBps = 300n;
+    const affordableStake = (staked * perBetProfitBps) / 10_000n;
+    const perBetStake = (affordableStake * 100n) / BigInt(unreachableTarget - 100);
+    const betAmount = Number(perBetStake < 20_000_000n ? perBetStake : 20_000_000n);
+    expect(betAmount).toBeGreaterThan(0);
 
     try {
       expect(outcome).toBeGreaterThan(target);

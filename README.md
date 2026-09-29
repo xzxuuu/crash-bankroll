@@ -210,6 +210,18 @@ Publishing a new id costs about 3.56 SOL of buffer rent and about the same again
 programdata, so roughly 7.2 SOL has to be available at once. Closing a program reclaims
 the programdata, and closing the buffer reclaims the rest.
 
+Every cashout is authorised by the pool's tick signer, and the pool records that key at
+initialisation, so the key a pool was created with has to survive. The local harness
+regenerates its own tick signer on every run, in the same work directory the devnet
+tooling uses, so sharing one file between them silently invalidates a deployed pool: the
+pool keeps naming a key that no longer exists on disk, and every cashout is refused with a
+mismatch at startup. Give a persistent cluster its own tick signer file, and never point
+one at the other.
+
+Closing a program does not return the bankroll a pool was funded with. The vault is a
+program owned account, so its SOL stays put when the program account closes, and a pool
+funded before a redeploy has to be funded again afterwards.
+
 `void_round` always requires the committed server seed, so the seed chain stays verifiable,
 which means a round whose seed is not recoverable cannot be voided at all. That is worth
 bearing in mind against a persistent cluster: a chain test that commits a round and then
