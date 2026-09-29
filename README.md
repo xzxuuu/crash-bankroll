@@ -173,6 +173,11 @@ for the case where that is still not enough.
 
 ### Payouts after the crash
 
+A withdrawal queued under an unpaid bet is measured against that bet's reserved profit, so
+the post crash payout is never encumbered by it. A round that took wagers cannot be given
+back the way a round with none can, which is why a test that bets settles the round it
+created rather than leaving it for the next one.
+
 Finalizing a round pays nothing, so a cashout that misses the window before settlement
 is gone for good. The program therefore accepts a cashout while the round is crashed, up
 to and including the crash point, and refuses anything above it.

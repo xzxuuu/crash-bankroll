@@ -95,8 +95,16 @@ run_phase() {
     retry_or_die "rpc port 9910 is still held"
   fi
   rm -rf $T/ledger
-  local RPC_PORT=9910
-  solana-test-validator --reset --quiet --ledger $T/ledger --rpc-port $RPC_PORT --faucet-port 9902 --mint $(solana-keygen pubkey $AUTH) > $T/validator.log 2>&1 &
+  local RPC_PORT=${CHAIN_E2E_RPC_PORT:-9910}
+  local FAUCET_PORT=${CHAIN_E2E_FAUCET_PORT:-9902}
+  # Only the ports this cli accepts are given. solana-test-validator derives the pubsub
+  # and tpu ranges itself and exposes no flags for them, so pinning every port is not
+  # possible here and passing the ones it does not know makes it refuse to start.
+  solana-test-validator --reset --quiet \
+    --ledger $T/ledger \
+    --rpc-port $RPC_PORT \
+    --faucet-port $FAUCET_PORT \
+    --mint $(solana-keygen pubkey $AUTH) > $T/validator.log 2>&1 &
   local vpid=$!
   local healthy=0
   for i in $(seq 1 90); do

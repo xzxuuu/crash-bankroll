@@ -1225,7 +1225,7 @@ describeChain("solana gateway against a local validator", () => {
       await confirmSignature(connection, signature);
     };
     const depositFor = async (wallet: Keypair, lamports: number): Promise<void> => {
-      await fund(wallet.publicKey, 900_000_000);
+      await fund(wallet.publicKey, 600_000_000);
       await methodsOf(programOf(wallet))
         .depositBankroll(new BN(lamports))
         .accountsStrict({
@@ -1385,6 +1385,249 @@ describeChain("solana gateway against a local validator", () => {
       await methodsOf(programOf(authority))
         .setUnbondingPeriod(new BN(86_400))
         .accountsStrict({ authority: authority.publicKey, housePool })
+        .rpc()
+        .catch(() => undefined);
+      await gateway.close();
+    }
+  }, 300_000);
+
+  it("pays a cashout owed after the crash while a withdrawal is queued under it", async () => {
+    // The post crash window is only safe because a bet's profit is reserved from the
+    // moment it is placed, and a withdrawal is measured against that reserve. This is the
+    // case the other withdrawal test does not reach: there the bet is paid before the
+    // crash, so nothing is owed once the withdrawal is queued.
+    const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+    const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
+    const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+    const lpMint = new PublicKey(required("CHAIN_E2E_LP_MINT"));
+    const authority = authorityKeypair();
+    const bankrollVault = PublicKey.findProgramAddressSync(
+      [Buffer.from("house-vault"), housePool.toBuffer()],
+      programId
+    )[0];
+    const config = loadConfig({
+      CHAIN_MODE: "anchor",
+      NODE_ENV: "test",
+      SOLANA_RPC_URLS: required("CHAIN_E2E_RPC"),
+      SOLANA_IDL_PATH: "programs/crash-bankroll/idl/crash_bankroll.json",
+      SOLANA_PROGRAM_ID: programId.toBase58(),
+      SOLANA_HOUSE_POOL: housePool.toBase58(),
+      SOLANA_LP_MINT: lpMint.toBase58(),
+      RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
+      TICK_SIGNER_KEYPAIR_PATH: required("CHAIN_E2E_TICK_SIGNER_KEYPAIR"),
+      SEED_TERMINAL_PATH: terminalFile(),
+      SEED_CHAIN_DEPTH: "16",
+      HOUSE_EDGE_BPS: "500"
+    });
+    const gateway = new SolanaGateway({ config, logger: silentLogger });
+    await gateway.initialize();
+    const programOf = (wallet: Keypair): Program<Idl> =>
+      new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(connection, new Wallet(wallet), { commitment: "confirmed" })
+      );
+    const vaultOf = (owner: PublicKey): PublicKey =>
+      PublicKey.findProgramAddressSync(
+        [owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), lpMint.toBuffer()],
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      )[0];
+    // confirmed, because the next instruction debits the account and an unconfirmed
+    // transfer reads as a wallet with no record of a prior credit
+    const fund = async (target: PublicKey, lamports: number): Promise<void> => {
+      const signature = await connection.sendTransaction(
+        new Transaction().add(
+          SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports })
+        ),
+        [authority]
+      );
+      await confirmSignature(connection, signature);
+    };
+    const depositor = Keypair.generate();
+    const bettor = Keypair.generate();
+    const roundId = (await gateway.getBankrollState()).nextRoundId;
+    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const serverSeed = chain.get(roundId);
+    // twice the stake, so the bet holds a real profit reserve
+    const target = 200;
+    // a client seed whose derived crash is above the target, because the round has to
+    // genuinely have reached it and settlement cross checks the announced point against
+    // the seed
+    let clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 88);
+    let derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    for (let attempt = 0; attempt < 96; attempt += 1) {
+      if (derivation.crashMultiplier > target && derivation.crashMultiplier <= 600) {
+        break;
+      }
+      clientSeed = Uint8Array.from({ length: 32 }, (_, index) => (index + attempt + 88) % 251);
+      derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
+    }
+    const announcedCrash = derivation.crashMultiplier;
+    // a modest bet, because what matters here is that a reserve is held, not how large it
+    // is, and a bet sized off the whole pool can exceed what a freshly funded wallet has
+    const betAmount = 50_000_000;
+
+    try {
+      await methodsOf(programOf(authority))
+        .setUnbondingPeriod(new BN(2))
+        .accountsStrict({ authority: authority.publicKey, housePool })
+        .rpc();
+      for (const wallet of [depositor, bettor]) {
+        await fund(wallet.publicKey, 900_000_000);
+      }
+      await methodsOf(programOf(depositor))
+        .depositBankroll(new BN(400_000_000))
+        .accountsStrict({
+          housePool,
+          lpMint,
+          player: depositor.publicKey,
+          playerLpTokenAccount: vaultOf(depositor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+          rent: SYSVAR_RENT_PUBKEY
+        })
+        .rpc();
+
+      await gateway.commitSeed({
+        roundId,
+        commitment: await seedCommitment(serverSeed),
+        clientCommitment: await seedCommitment(clientSeed),
+        clientSeed,
+        crashMultiplier: announcedCrash,
+        houseEdgeBps: 500
+      });
+      const nowSeconds = Math.floor(Date.now() / 1_000);
+      await gateway.startRound({ roundId, clientSeed, startAt: nowSeconds, crashAt: nowSeconds + 300 });
+      await methodsOf(programOf(bettor))
+        .placeBet(new BN(roundId), new BN(betAmount), new BN(target))
+        .accountsStrict({
+          housePool,
+          round: roundPublicKey(programId, roundId),
+          player: bettor.publicKey,
+          userBet: betPublicKey(programId, roundId, bettor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId
+        })
+        .rpc();
+
+      // the withdrawal goes in underneath a bet that is still owed, not one already paid
+      const midRound = await gateway.getBankrollState();
+      expect(midRound.bankroll.activeProfitReserve).toBeGreaterThan(0n);
+      const depositorVault = vaultOf(depositor.publicKey);
+      const lpBalance = await connection.getTokenAccountBalance(depositorVault, "confirmed");
+      await methodsOf(programOf(depositor))
+        .withdrawBankroll(new BN((BigInt(lpBalance.value.amount) / 2n).toString()))
+        .accountsStrict({
+          housePool,
+          lpMint,
+          player: depositor.publicKey,
+          playerLpTokenAccount: depositorVault,
+          withdrawalRequest: withdrawalRequestKey(programId, housePool, depositor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+          rent: SYSVAR_RENT_PUBKEY
+        })
+        .rpc();
+
+      // crash before the cashout lands, so the payout happens in the window after it
+      await gateway.markCrashed({
+        roundId,
+        crashAt: nowSeconds + 120,
+        crashMultiplier: announcedCrash,
+        outcomeDigest: derivation.digest
+      });
+      expect((await gateway.getBetState?.(roundId, bettor.publicKey.toBase58()))?.claimed).toBe(false);
+      const afterCrash = await gateway.getBankrollState();
+      // the profit is still reserved, so the queued withdrawal was measured against it
+      expect(afterCrash.bankroll.activeProfitReserve).toBeGreaterThan(0n);
+
+      // the program will not pay until its tick bound has reached the target, and that
+      // bound runs on the chain clock
+      const timing = await gateway.getRoundTiming(roundId);
+      if (timing === undefined) {
+        throw new Error("the round has no timing account");
+      }
+      const waitUntilMs = Number(timing.startTimestamp) * 1_000 + crashTimeMs(target) + 2_000;
+      for (;;) {
+        const now = (await gateway.getChainNowMs?.()) ?? Date.now();
+        if (now >= waitUntilMs) {
+          break;
+        }
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 500));
+      }
+      const chainNowMs = (await gateway.getChainNowMs?.()) ?? Date.now();
+      const elapsedMs = Math.max(0, Math.floor(chainNowMs - Number(timing.startTimestamp) * 1_000));
+      expect(tickMultiplierUpperBound(elapsedMs)).toBeGreaterThanOrEqual(target);
+      const payout = (BigInt(betAmount) * BigInt(target)) / 100n;
+      await gateway.settleCashout({
+        roundId,
+        player: bettor.publicKey.toBase58(),
+        betId: betPublicKey(programId, roundId, bettor.publicKey).toBase58(),
+        amount: BigInt(betAmount),
+        multiplier: target,
+        elapsedMs,
+        payout
+      });
+
+      // the player is paid and the pool is still able to honour what it owes
+      const claimed = await gateway.getBetState?.(roundId, bettor.publicKey.toBase58());
+      expect(claimed?.claimed).toBe(true);
+      const settled = await gateway.getBankrollState();
+      expect(settled.bankroll.activeProfitReserve).toBe(0n);
+      expect(settled.bankroll.queuedWithdrawals).toBeGreaterThan(0n);
+      const queued = await gateway.getWithdrawalRequest?.({
+        player: depositor.publicKey.toBase58()
+      });
+      expect(queued?.amount).toBeGreaterThan(0n);
+      // the stake leaves the pool with the bet when the player is paid, while the whole
+      // payout comes out of the vault, and the queue underneath is still honoured
+      expect(settled.bankroll.totalSolStaked).toBe(
+        afterCrash.bankroll.totalSolStaked - BigInt(betAmount)
+      );
+      expect(settled.vaultBalanceLamports).toBe(afterCrash.vaultBalanceLamports - payout);
+      expect(settled.vaultBalanceLamports).toBeGreaterThanOrEqual(
+        settled.bankroll.totalSolStaked + settled.bankroll.queuedWithdrawals
+      );
+
+      // settle the round, because it took wagers and so cannot be given back the way a
+      // round with none can, and an unsettled round blocks every later one
+      await gateway.finalizeRound({
+        roundId,
+        revealedSeed: serverSeed,
+        commitment: await seedCommitment(serverSeed),
+        outcomeDigest: derivation.digest,
+        crashMultiplier: announcedCrash
+      });
+      expect((await gateway.getRoundState(roundId))?.status).toBe("settled");
+    } finally {
+      // a failure before the round was settled would otherwise block every later test
+      await gateway
+        .finalizeRound({
+          roundId,
+          revealedSeed: serverSeed,
+          commitment: await seedCommitment(serverSeed),
+          outcomeDigest: derivation.digest,
+          crashMultiplier: announcedCrash
+        })
+        .catch(() => undefined);
+      await methodsOf(programOf(authority))
+        .setUnbondingPeriod(new BN(86_400))
+        .accountsStrict({ authority: authority.publicKey, housePool })
+        .rpc()
+        .catch(() => undefined);
+      await methodsOf(programOf(depositor))
+        .claimWithdrawal()
+        .accountsStrict({
+          housePool,
+          player: depositor.publicKey,
+          withdrawalRequest: withdrawalRequestKey(programId, housePool, depositor.publicKey),
+          bankrollVault,
+          systemProgram: SystemProgram.programId,
+          rent: SYSVAR_RENT_PUBKEY
+        })
         .rpc()
         .catch(() => undefined);
       await gateway.close();
