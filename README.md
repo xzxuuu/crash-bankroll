@@ -11,7 +11,12 @@ outcome can never be front-run against them.
 ## Layout
 
 `postgres-persistence.ts` is the production data store and there is no database in this
-repository, so it has no tests of its own. What is checked is the schema it depends on,
+repository, so its queries are never executed. What is covered is the layer between them
+and the engine: reading a row back is the step where a wrong column is silent, so the
+mapping is pinned column by column against a stand in client. A lamport amount larger than
+a safe integer has to survive the round trip exactly, because that is the reason it is a
+bigint at all, while a round id or a multiplier past the safe range is refused, because
+there is no exact way to keep one and carrying on would mean a round that is not the round. What is checked is the schema it depends on,
 because each constraint it relies on failing is silent: the write paths all end in an
 `on conflict` clause, so a dropped unique constraint turns a replayed chain event into a
 second payout rather than a no-op, and a settlement is bound to its bet by a composite
