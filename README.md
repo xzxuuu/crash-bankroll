@@ -109,9 +109,16 @@ still fails in that state, because a round with funds in it is not being served.
 A paused pool is an operator action, not a fault. The pool refuses deposits, bets, new
 rounds and withdrawals while paused, but deliberately still pays cashouts and settles
 rounds, so a pause stops new risk rather than freezing players who are owed. The engine
-waits it out and reports `pool_paused` rather than letting the refusal look like a fault,
-which matters because the lifecycle error path clears the timer and never recovers: taking
-a pause down that path would leave an engine that needs restarting.
+reports `pool_paused` so the reason is legible and readiness fails while the pool cannot
+serve.
+
+It does not yet wait the pause out, and that gap is worth being explicit about. A pause
+landing between rounds makes the next commit fail, and the engine's lifecycle error path
+clears the timer and never recovers, so lifting the pause needs a restart. Making the
+engine reschedule itself instead was tried and backed out: the engine holds a single timer
+and `schedule` clears whatever was pending, so a retry scheduled alongside anything else is
+silently dropped. Any deferral has to be built on more than one timer, which is a change to
+a core mechanism rather than a patch to this one.
 
 ## The engine
 

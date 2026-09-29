@@ -875,7 +875,8 @@ describe("crash engine", () => {
   it("reports a paused pool as not serving, and stops saying so when it is lifted", async () => {
     // A pause is an operator action, not a fault. The pool takes no bets, no deposits and no
     // new rounds while paused, so an engine that reported itself healthy would be sending
-    // players somewhere that cannot serve them.
+    // players somewhere that cannot serve them. Settlement and cashouts keep running, which
+    // is deliberate: a pause stops new risk rather than freezing players who are owed.
     const appConfig = config();
     const clock = new ManualClock();
     const scheduler = new ManualScheduler(clock);
