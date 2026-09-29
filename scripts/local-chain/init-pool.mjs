@@ -93,21 +93,30 @@ if (alreadyInitialised) {
   process.exit(0);
 }
 
-const signature = await program.methods
-  .initializeHousePool(500, tickSigner.publicKey)
-  .accountsStrict({
-    authority: authority.publicKey,
-    program: programId,
-    programData,
-    housePool,
-    bankrollVault,
-    lpMint,
-    systemProgram: SystemProgram.programId,
-    tokenProgram: TOKEN_PROGRAM_ID,
-    rent: SYSVAR_RENT_PUBKEY
-  })
-  .rpc();
-console.log(`INITIALIZED=${signature}`);
+// Initialization and funding are separate steps, and a run that fails part way leaves the
+// pool created but the bankroll empty, which then refuses every bet with ReserveViolation
+// and looks like a bug in the bet limits. If the pool is already there, carry on and fund
+// it rather than failing on the account that already exists.
+const poolAlreadyExists = (await connection.getAccountInfo(housePool, "confirmed")) !== null;
+if (poolAlreadyExists) {
+  console.log("POOL_ALREADY_INITIALIZED=1");
+} else {
+  const signature = await program.methods
+    .initializeHousePool(500, tickSigner.publicKey)
+    .accountsStrict({
+      authority: authority.publicKey,
+      program: programId,
+      programData,
+      housePool,
+      bankrollVault,
+      lpMint,
+      systemProgram: SystemProgram.programId,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      rent: SYSVAR_RENT_PUBKEY
+    })
+    .rpc();
+  console.log(`INITIALIZED=${signature}`);
+}
 
 // the deploy authority can deposit directly, which avoids an extra funding round trip
 const player =

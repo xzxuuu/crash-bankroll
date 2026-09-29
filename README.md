@@ -202,6 +202,16 @@ Publishing a new id costs about 3.56 SOL of buffer rent and about the same again
 programdata, so roughly 7.2 SOL has to be available at once. Closing a program reclaims
 the programdata, and closing the buffer reclaims the rest.
 
+`void_round` always requires the committed server seed, so the seed chain stays verifiable,
+which means a round whose seed is not recoverable cannot be voided at all. That is worth
+bearing in mind against a persistent cluster: a chain test that commits a round and then
+fails leaves that round live, and on a disposable local validator that costs nothing. A
+scratch devnet pool hit exactly this, because the run that stranded the round had drawn a
+random seed chain, and the pool is now blocked behind a round nobody can void. Against a
+shared cluster, commit rounds from a seed chain whose terminal is recorded, and clean up
+after a failed run, because the local validator being disposable is the only reason this is
+usually invisible.
+
 The upgrade script derives its funding requirement from chain state: a binary this size
 is uploaded through a rent-exempt buffer that the deploy key fronts, so the balance has
 to cover the buffer rent plus the programdata rent delta plus fees even though most of it
