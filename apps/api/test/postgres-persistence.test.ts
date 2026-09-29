@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { BetPlacedPersistenceInput } from "../src/types.js";
+
 // A stand in for the postgres client. It only knows how to answer a query it has been
 // given rows for, and anything else is an error rather than an empty result, so a test
 // cannot pass by quietly hitting a path nobody thought to fake.
@@ -10,6 +12,19 @@ interface QueryLog {
 
 const queries: QueryLog[] = [];
 let answers: ((sql: string) => readonly Record<string, unknown>[]) | undefined;
+// the idempotency path runs several statements in a fixed order, so answers can be
+// scripted per statement rather than per pattern
+let script: (readonly Record<string, unknown>[])[] = [];
+let step = 0;
+
+const scripted = (): void => {
+  answers = () => {
+    const rows = script[step] ?? [];
+    step += 1;
+    return rows;
+  };
+  step = 0;
+};
 
 const fakeSql = (strings: TemplateStringsArray, ...values: unknown[]): Promise<
   readonly Record<string, unknown>[]
@@ -25,7 +40,9 @@ const fakeSql = (strings: TemplateStringsArray, ...values: unknown[]): Promise<
 const fakeClient = Object.assign(fakeSql, {
   unsafe: (): Promise<unknown> => Promise.resolve(),
   end: (): Promise<void> => Promise.resolve(),
-  begin: (): Promise<unknown> => Promise.reject(new Error("not used by these tests"))
+  // the transaction tag is the same stand in, so a query inside a transaction is recorded
+  // and answered exactly as one outside it
+  begin: <T>(work: (transaction: typeof fakeSql) => Promise<T>): Promise<T> => work(fakeSql)
 });
 
 vi.mock("postgres", () => ({
@@ -58,6 +75,8 @@ describe("reading rows back out of postgres", () => {
   beforeEach(() => {
     queries.length = 0;
     answers = undefined;
+    script = [];
+    step = 0;
   });
 
   it("maps a settled bet from the columns it was stored in", async () => {
@@ -172,5 +191,103 @@ describe("reading rows back out of postgres", () => {
     expect(bets).toHaveLength(1);
     expect(queries[0]?.sql).toContain("where round_id = ?");
     expect(queries[0]?.values).toEqual([7, 25]);
+  });
+});
+
+// A replayed chain event must not become a second bet, and one that disagrees with what
+// was stored must be refused rather than accepted. Both failures are silent: the first pays
+// a player twice, the second lets a forged event redefine a bet that players have already
+// seen.
+describe("recording a bet event exactly once", () => {
+  const input = {
+    eventId: "event-1",
+    signature: "sig-1",
+    betId: "bet-1",
+    roundId: 7,
+    player: "player-1",
+    amount: 20000000n,
+    autoCashout: 300,
+    reservedProfit: 40000000n,
+    createdAt: 1_767_000_000_000
+  } satisfies BetPlacedPersistenceInput;
+
+  const storedBet = {
+    id: "bet-1",
+    round_id: "7",
+    player: "player-1",
+    player_label: "Player One",
+    amount: "20000000",
+    auto_cashout: "300",
+    reserved_profit: "40000000",
+    cashed_out_multiplier: null,
+    payout: null,
+    claimed: false,
+    created_at: new Date("2026-01-02T03:04:05.000Z"),
+    updated_at: new Date("2026-01-02T03:04:05.000Z")
+  };
+
+  beforeEach(() => {
+    queries.length = 0;
+    step = 0;
+  });
+
+  it("treats a replayed event as the same bet and writes nothing new", async () => {
+    // the event insert conflicts, so the layer falls through to what it already stored
+    script = [[], [{ payload: input }], [storedBet]];
+    scripted();
+    const result = await persistence().ingestBetPlaced(input);
+    expect(result.created).toBe(false);
+    expect(result.bet.id).toBe("bet-1");
+    expect(result.bet.amount).toBe(20000000n);
+    const inserts = queries.filter((q) => q.sql.toLowerCase().startsWith("insert into bets"));
+    expect(inserts).toHaveLength(0);
+  });
+
+  it("refuses a replayed event whose payload disagrees with the stored one", async () => {
+    // Same event id, different amount. Accepting this would let a replayed event change
+    // what a bet is worth after players have already seen it.
+    script = [[], [{ payload: { ...input, amount: 999 } }], [storedBet]];
+    scripted();
+    await expect(persistence().ingestBetPlaced(input)).rejects.toThrow(/payload conflicts/i);
+  });
+
+  it("refuses a replayed event whose bet disagrees with the stored one", async () => {
+    script = [[], [{ payload: input }], [{ ...storedBet, amount: "1" }]];
+    scripted();
+    await expect(persistence().ingestBetPlaced(input)).rejects.toThrow(/conflicts with persisted bet/i);
+  });
+
+  it("refuses a replayed event that names a bet which is not there", async () => {
+    script = [[], [{ payload: input }], []];
+    scripted();
+    await expect(persistence().ingestBetPlaced(input)).rejects.toThrow(/missing persisted bet/i);
+  });
+
+  it("refuses a new event on a round that is not taking bets", async () => {
+    // the event is new, so the layer looks up the round before it looks at the bet
+    script = [[{ event_id: "event-1" }], [{ round_id: "7", status: "settled" }]];
+    scripted();
+    await expect(persistence().ingestBetPlaced(input)).rejects.toThrow(/not accepting bet events/i);
+    expect(queries.filter((q) => q.sql.toLowerCase().startsWith("insert into bets"))).toHaveLength(0);
+  });
+
+  it("records a new bet once, and does not record it again for the same round and player", async () => {
+    // first run: the event is new, the round is open and no bet exists yet
+    script = [[{ event_id: "event-1" }], [{ round_id: "7", status: "active" }], [], [], []];
+    scripted();
+    const created = await persistence().ingestBetPlaced(input);
+    expect(created.created).toBe(true);
+    expect(created.bet.id).toBe("bet-1");
+    const inserts = queries.filter((q) => q.sql.toLowerCase().startsWith("insert into bets"));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0]?.values).toContain("20000000");
+
+    // second run: a different event id, but the same player in the same round
+    queries.length = 0;
+    script = [[{ event_id: "event-2" }], [{ round_id: "7", status: "active" }], [storedBet]];
+    scripted();
+    const replayed = await persistence().ingestBetPlaced({ ...input, eventId: "event-2" });
+    expect(replayed.created).toBe(false);
+    expect(queries.filter((q) => q.sql.toLowerCase().startsWith("insert into bets"))).toHaveLength(0);
   });
 });
