@@ -62,7 +62,11 @@ pub fn payout_lamports(amount_lamports: u64, multiplier: u32) -> Result<u64, Mat
     if multiplier < ONE_X_U32 {
         return Err(MathError::InvalidMultiplier);
     }
-    mul_div_floor_u64(amount_lamports, multiplier as u64, MULTIPLIER_SCALE_U128 as u64)
+    mul_div_floor_u64(
+        amount_lamports,
+        multiplier as u64,
+        MULTIPLIER_SCALE_U128 as u64,
+    )
 }
 
 pub fn profit_lamports(amount_lamports: u64, multiplier: u32) -> Result<u64, MathError> {
@@ -155,8 +159,8 @@ pub fn hmac_outcome_digest(
     round_id: u64,
     client_seed: &[u8; 32],
 ) -> Result<[u8; 32], MathError> {
-    let mut mac = HmacSha256::new_from_slice(revealed_seed)
-        .map_err(|_| MathError::InvalidKeyLength)?;
+    let mut mac =
+        HmacSha256::new_from_slice(revealed_seed).map_err(|_| MathError::InvalidKeyLength)?;
     let message = outcome_message(round_id, client_seed);
     mac.update(&message);
     Ok(mac.finalize().into_bytes().into())
@@ -280,9 +284,9 @@ mod tests {
         assert_eq!(
             commitment,
             [
-                0x66, 0x68, 0x7a, 0xad, 0xf8, 0x62, 0xbd, 0x77, 0x6c, 0x8f, 0xc1, 0x8b,
-                0x8e, 0x9f, 0x8e, 0x20, 0x08, 0x97, 0x14, 0x85, 0x6e, 0xe2, 0x33, 0xb3, 0x90,
-                0x2a, 0x59, 0x1d, 0x0d, 0x5f, 0x29, 0x25,
+                0x66, 0x68, 0x7a, 0xad, 0xf8, 0x62, 0xbd, 0x77, 0x6c, 0x8f, 0xc1, 0x8b, 0x8e, 0x9f,
+                0x8e, 0x20, 0x08, 0x97, 0x14, 0x85, 0x6e, 0xe2, 0x33, 0xb3, 0x90, 0x2a, 0x59, 0x1d,
+                0x0d, 0x5f, 0x29, 0x25,
             ]
         );
     }
@@ -304,14 +308,7 @@ mod tests {
         let house_pool = Pubkey::new_unique();
         let player = Pubkey::new_unique();
         let elapsed_ms = 0x1112_1314_1516_1718;
-        let tick = tick_proof_message(
-            &program_id,
-            &house_pool,
-            round_id,
-            &player,
-            123,
-            elapsed_ms,
-        );
+        let tick = tick_proof_message(&program_id, &house_pool, round_id, &player, 123, elapsed_ms);
         let tick_domain = b"sol-crash:tick-proof:v1";
         assert_eq!(&tick[..tick_domain.len()], &tick_domain[..]);
         assert_eq!(&tick[tick.len() - 8..], &elapsed_ms.to_le_bytes()[..]);
@@ -334,10 +331,7 @@ mod tests {
         assert_eq!(tick_multiplier_upper_bound(1_000), 107);
         assert_eq!(tick_multiplier_upper_bound(10_000), 183);
         assert_eq!(tick_multiplier_upper_bound(60_000), 3_660);
-        assert_eq!(
-            tick_multiplier_upper_bound(86_400_000),
-            MAX_MULTIPLIER_U32
-        );
+        assert_eq!(tick_multiplier_upper_bound(86_400_000), MAX_MULTIPLIER_U32);
     }
 
     #[test]
@@ -351,7 +345,6 @@ mod tests {
             validate_profit_reserve(100, 101),
             Err(MathError::AccountingUnderflow)
         );
-
     }
 
     #[test]
@@ -363,20 +356,14 @@ mod tests {
         let below_boundary = ((UINT64_SCALE_U128 - 1) / 100) as u64;
         let mut boundary_digest = [0u8; 32];
         boundary_digest[..8].copy_from_slice(&below_boundary.to_be_bytes());
-        assert_eq!(
-            crash_multiplier_from_digest(&boundary_digest, 200),
-            Ok(100)
-        );
+        assert_eq!(crash_multiplier_from_digest(&boundary_digest, 200), Ok(100));
     }
 
     #[test]
     fn fixed_point_multiplier_matches_shared_math() {
         let mut digest = [0u8; 32];
         digest[0] = 0x80;
-        assert_eq!(
-            crash_multiplier_from_digest(&digest, 200),
-            Ok(196)
-        );
+        assert_eq!(crash_multiplier_from_digest(&digest, 200), Ok(196));
     }
 
     #[test]
@@ -473,17 +460,15 @@ mod tests {
         let mut total_sol_staked = 1_000_000u64;
         let mut active_wager_reserve = 1_000_000u64;
         let mut active_profit_reserve = 0u64;
-        assert!(
-            apply_finalize_accounting(
-                &mut total_sol_staked,
-                &mut active_wager_reserve,
-                &mut active_profit_reserve,
-                500_000,
-                900_000,
-                0,
-            )
-            .is_err()
-        );
+        assert!(apply_finalize_accounting(
+            &mut total_sol_staked,
+            &mut active_wager_reserve,
+            &mut active_profit_reserve,
+            500_000,
+            900_000,
+            0,
+        )
+        .is_err());
     }
 
     #[test]
@@ -494,26 +479,23 @@ mod tests {
 
     #[test]
     fn a_waiting_round_that_carries_a_start_timestamp_still_waits() {
-        assert!(!voidable_without_grace(&RoundStatus::Waiting, 1_700_000_000));
+        assert!(!voidable_without_grace(
+            &RoundStatus::Waiting,
+            1_700_000_000
+        ));
     }
 
     #[test]
     fn a_crashed_round_needs_no_grace_because_it_is_closed_to_bets() {
         // this is what makes an unsettleable round cheap to reclaim
         assert!(voidable_without_grace(&RoundStatus::Crashed, 0));
-        assert!(voidable_without_grace(
-            &RoundStatus::Crashed,
-            1_700_000_000
-        ));
+        assert!(voidable_without_grace(&RoundStatus::Crashed, 1_700_000_000));
     }
 
     #[test]
     fn a_live_or_finished_round_always_waits() {
         assert!(!voidable_without_grace(&RoundStatus::Active, 0));
-        assert!(!voidable_without_grace(
-            &RoundStatus::Active,
-            1_700_000_000
-        ));
+        assert!(!voidable_without_grace(&RoundStatus::Active, 1_700_000_000));
         assert!(!voidable_without_grace(
             &RoundStatus::Settled,
             1_700_000_000
@@ -553,7 +535,10 @@ mod tests {
             .and_then(|value| value.checked_add(queued_withdrawals))
             .expect("post void floor");
         assert_eq!(uncashed, total_wagered);
-        assert!(vault >= required, "vault {vault} must cover {required} after the void");
+        assert!(
+            vault >= required,
+            "vault {vault} must cover {required} after the void"
+        );
         assert!(validate_profit_reserve(staked, profit_reserve).is_ok());
     }
 
@@ -586,10 +571,12 @@ mod tests {
         let after = floor(staked, wager_reserve, queued_withdrawals);
 
         assert_eq!(uncashed, 200_000_000);
-        assert_eq!(before, after, "the solvency floor must not move across finalize");
+        assert_eq!(
+            before, after,
+            "the solvency floor must not move across finalize"
+        );
         assert!(validate_profit_reserve(staked, profit_reserve).is_ok());
     }
-
 }
 
 #[cfg(test)]
@@ -627,12 +614,16 @@ mod shared_vector_tests {
     #[test]
     fn crash_multipliers_match_the_shared_fixture() {
         let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        let vectors = parsed["crashMultipliers"].as_array().expect("crash multipliers");
+        let vectors = parsed["crashMultipliers"]
+            .as_array()
+            .expect("crash multipliers");
         assert!(!vectors.is_empty(), "fixture must not be empty");
         for vector in vectors {
             let name = vector["name"].as_str().expect("vector name");
             let digest = hex_to_digest(vector["digestHex"].as_str().expect("digest hex"));
-            let expected = vector["crashMultiplier"].as_u64().expect("crash multiplier");
+            let expected = vector["crashMultiplier"]
+                .as_u64()
+                .expect("crash multiplier");
             assert_eq!(
                 crash_multiplier_from_digest(&digest, as_u16(vector, "houseEdgeBps")),
                 Ok(expected as u32),
@@ -675,7 +666,10 @@ mod shared_vector_tests {
                 as_u64(vector, "depositLamports")
             );
         }
-        for vector in parsed["withdrawals"].as_array().expect("withdrawal vectors") {
+        for vector in parsed["withdrawals"]
+            .as_array()
+            .expect("withdrawal vectors")
+        {
             assert_eq!(
                 withdrawal_amount(
                     as_u64(vector, "lpLamports"),
@@ -708,7 +702,10 @@ mod shared_vector_tests {
     #[test]
     fn outcome_messages_and_digests_match_the_shared_fixture() {
         let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        for vector in parsed["outcomeMessages"].as_array().expect("outcome messages") {
+        for vector in parsed["outcomeMessages"]
+            .as_array()
+            .expect("outcome messages")
+        {
             let round_id: u64 = vector["roundId"]
                 .as_str()
                 .expect("round id")
@@ -730,7 +727,8 @@ mod shared_vector_tests {
             let revealed = as_array32(vector, "serverSeedHex");
             let client_seed = as_array32(vector, "clientSeedHex");
             assert_eq!(
-                hmac_outcome_digest(&revealed, round_id, &client_seed).map(|digest| digest.to_vec()),
+                hmac_outcome_digest(&revealed, round_id, &client_seed)
+                    .map(|digest| digest.to_vec()),
                 Ok(as_bytes(vector, "digestHex")),
                 "outcome digest for round {round_id}"
             );

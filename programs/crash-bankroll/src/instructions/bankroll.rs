@@ -8,9 +8,7 @@ use crate::events::PoolDeposited;
 use crate::math;
 use crate::state::{BankrollVault, HousePool};
 
-use super::{
-    map_math_result, token_mint_cpi, transfer_lamports_from_player,
-};
+use super::{map_math_result, token_mint_cpi, transfer_lamports_from_player};
 
 #[derive(Accounts)]
 pub struct Deposit<'info> {
@@ -52,11 +50,7 @@ pub fn deposit_bankroll(ctx: Context<Deposit>, amount: u64) -> Result<()> {
 
     let lp_supply = ctx.accounts.lp_mint.supply;
     let old_total = ctx.accounts.house_pool.total_sol_staked;
-    let lp_minted = map_math_result(math::mint_amount_for_deposit(
-        amount,
-        old_total,
-        lp_supply,
-    ))?;
+    let lp_minted = map_math_result(math::mint_amount_for_deposit(amount, old_total, lp_supply))?;
     require!(lp_minted > 0, CrashBankrollError::InvalidAmount);
     let new_total = old_total
         .checked_add(amount)

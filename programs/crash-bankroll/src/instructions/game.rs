@@ -2,13 +2,9 @@ use anchor_lang::prelude::*;
 use anchor_lang::system_program::System;
 
 use crate::errors::CrashBankrollError;
-use crate::events::{
-    RoundCommitted, RoundCrashed, RoundFinalized, RoundStarted, RoundVoided,
-};
+use crate::events::{RoundCommitted, RoundCrashed, RoundFinalized, RoundStarted, RoundVoided};
 use crate::math;
-use crate::state::{
-    GameRound, HousePool, RoundStatus, RoundTiming, VOID_ROUND_GRACE_MS,
-};
+use crate::state::{GameRound, HousePool, RoundStatus, RoundTiming, VOID_ROUND_GRACE_MS};
 
 use super::map_math_result;
 
@@ -73,11 +69,11 @@ pub fn commit_game_round(
     round.total_wagered = 0;
     round.total_payout = 0;
     round.total_profit_reserved = 0;
-     round.total_cashed_staked = 0;
-     round.client_seed = [0u8; 32];
-     round.start_slot = 0;
-     round.bump = ctx.bumps.round;
-     round.status = RoundStatus::Waiting;
+    round.total_cashed_staked = 0;
+    round.client_seed = [0u8; 32];
+    round.start_slot = 0;
+    round.bump = ctx.bumps.round;
+    round.status = RoundStatus::Waiting;
     ctx.accounts.house_pool.next_round_id = next_round_id;
     ctx.accounts.house_pool.has_active_round = true;
     ctx.accounts.house_pool.active_round_id = round_id;
@@ -121,11 +117,7 @@ pub struct StartRound<'info> {
     pub clock: Sysvar<'info, Clock>,
 }
 
-pub fn start_round(
-    ctx: Context<StartRound>,
-    round_id: u64,
-    client_seed: [u8; 32],
-) -> Result<()> {
+pub fn start_round(ctx: Context<StartRound>, round_id: u64, client_seed: [u8; 32]) -> Result<()> {
     require!(
         !ctx.accounts.house_pool.is_paused,
         CrashBankrollError::PoolPaused
@@ -153,10 +145,7 @@ pub fn start_round(
     );
     let start_slot = ctx.accounts.clock.slot;
     let start_timestamp = ctx.accounts.clock.unix_timestamp;
-    require!(
-        start_timestamp > 0,
-        CrashBankrollError::InvalidElapsed
-    );
+    require!(start_timestamp > 0, CrashBankrollError::InvalidElapsed);
     ctx.accounts.round.client_seed = client_seed;
     ctx.accounts.round.start_slot = start_slot;
     ctx.accounts.round_timing.start_timestamp = start_timestamp;
@@ -203,10 +192,7 @@ pub struct InitializeRoundTiming<'info> {
     pub clock: Sysvar<'info, Clock>,
 }
 
-pub fn initialize_round_timing(
-    ctx: Context<InitializeRoundTiming>,
-    round_id: u64,
-) -> Result<()> {
+pub fn initialize_round_timing(ctx: Context<InitializeRoundTiming>, round_id: u64) -> Result<()> {
     require!(
         ctx.accounts.house_pool.has_active_round
             && ctx.accounts.house_pool.active_round_id == round_id,
@@ -462,10 +448,8 @@ pub fn finalize_round(
             .as_ref()
             .ok_or_else(|| error!(CrashBankrollError::InvalidPreviousRound))?;
         let previous_seed = previous_id.to_le_bytes();
-        let (expected_previous, _) = Pubkey::find_program_address(
-            &[b"round", previous_seed.as_ref()],
-            ctx.program_id,
-        );
+        let (expected_previous, _) =
+            Pubkey::find_program_address(&[b"round", previous_seed.as_ref()], ctx.program_id);
         require_keys_eq!(
             previous.key(),
             expected_previous,
@@ -473,10 +457,7 @@ pub fn finalize_round(
         );
         require!(
             previous.round_id == previous_id
-                && matches!(
-                    previous.status,
-                    RoundStatus::Settled | RoundStatus::Voided
-                ),
+                && matches!(previous.status, RoundStatus::Settled | RoundStatus::Voided),
             CrashBankrollError::PreviousRoundNotSettled
         );
         require!(
@@ -550,7 +531,6 @@ pub fn finalize_round(
     });
 
     Ok(())
-
 }
 
 #[cfg(test)]
@@ -561,13 +541,16 @@ mod tests {
     fn void_grace_period_maths_rejects_a_recent_round() {
         let start_timestamp = 1_000;
         assert!(void_grace_ms(start_timestamp, start_timestamp).is_err());
-        assert!(
-            void_grace_ms(start_timestamp + (VOID_ROUND_GRACE_MS / 1_000) - 1, start_timestamp)
-                .is_err()
-        );
-        assert!(
-            void_grace_ms(start_timestamp + (VOID_ROUND_GRACE_MS / 1_000), start_timestamp).is_ok()
-        );
+        assert!(void_grace_ms(
+            start_timestamp + (VOID_ROUND_GRACE_MS / 1_000) - 1,
+            start_timestamp
+        )
+        .is_err());
+        assert!(void_grace_ms(
+            start_timestamp + (VOID_ROUND_GRACE_MS / 1_000),
+            start_timestamp
+        )
+        .is_ok());
         assert!(void_grace_ms(start_timestamp + 10_000, start_timestamp).is_ok());
     }
 }

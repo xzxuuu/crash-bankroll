@@ -8,9 +8,7 @@ use crate::events::{WithdrawalClaimed, WithdrawalRequested};
 use crate::math;
 use crate::state::{BankrollVault, HousePool, WithdrawalRequest};
 
-use super::{
-    map_math_result, require_vault_solvency, token_burn_cpi, transfer_from_vault,
-};
+use super::{map_math_result, require_vault_solvency, token_burn_cpi, transfer_from_vault};
 
 #[derive(Accounts)]
 pub struct WithdrawBankroll<'info> {

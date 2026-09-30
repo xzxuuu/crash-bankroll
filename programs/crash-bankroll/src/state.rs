@@ -49,21 +49,7 @@ pub struct HousePool {
 }
 
 impl HousePool {
-    pub const LEN: usize = 32
-        + 32
-        + 8
-        + 32
-        + 2
-        + 2
-        + 8
-        + 8
-        + 8
-        + 8
-        + 8
-        + 1
-        + 8
-        + 1
-        + 1;
+    pub const LEN: usize = 32 + 32 + 8 + 32 + 2 + 2 + 8 + 8 + 8 + 8 + 8 + 1 + 8 + 1 + 1;
 }
 
 #[account]
@@ -95,19 +81,7 @@ pub struct GameRound {
 }
 
 impl GameRound {
-    pub const LEN: usize = 8
-        + 32
-        + 32
-        + 32
-         + 4
-         + 8
-         + 8
-         + 8
-         + 8
-         + 32
-         + 8
-         + 1
-         + 1;
+    pub const LEN: usize = 8 + 32 + 32 + 32 + 4 + 8 + 8 + 8 + 8 + 32 + 8 + 1 + 1;
 }
 
 #[account]
@@ -167,12 +141,18 @@ mod tests {
 
     #[test]
     fn game_round_layout_stays_frozen_for_upgrades() {
-        assert_eq!(GameRound::LEN, 8 + 32 + 32 + 32 + 4 + 8 + 8 + 8 + 8 + 32 + 8 + 1 + 1);
+        assert_eq!(
+            GameRound::LEN,
+            8 + 32 + 32 + 32 + 4 + 8 + 8 + 8 + 8 + 32 + 8 + 1 + 1
+        );
     }
 
     #[test]
     fn house_pool_separates_the_tick_authority() {
-        assert_eq!(HousePool::LEN, 32 + 32 + 8 + 32 + 2 + 2 + 8 + 8 + 8 + 8 + 8 + 1 + 8 + 1 + 1);
+        assert_eq!(
+            HousePool::LEN,
+            32 + 32 + 8 + 32 + 2 + 2 + 8 + 8 + 8 + 8 + 8 + 1 + 8 + 1 + 1
+        );
     }
 
     #[test]

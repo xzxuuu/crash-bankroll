@@ -14,9 +14,7 @@ use crate::errors::CrashBankrollError;
 use crate::math::MathError;
 use crate::state::{BankrollVault, HousePool};
 
-pub(crate) fn map_math_result<T>(
-    result: std::result::Result<T, MathError>,
-) -> Result<T> {
+pub(crate) fn map_math_result<T>(result: std::result::Result<T, MathError>) -> Result<T> {
     result.map_err(|error| {
         let mapped_error = match error {
             MathError::InvalidHouseEdge => CrashBankrollError::InvalidHouseEdge,
@@ -38,10 +36,7 @@ pub(crate) fn transfer_to_vault<'info>(
         from: player.clone(),
         to: vault.to_account_info(),
     };
-    let cpi_context = CpiContext::new(
-        system_program_account.to_account_info(),
-        cpi_accounts,
-    );
+    let cpi_context = CpiContext::new(system_program_account.to_account_info(), cpi_accounts);
     system_program::transfer(cpi_context, amount)
 }
 
@@ -100,7 +95,7 @@ pub(crate) fn transfer_lamports_from_player<'info>(
         &player.to_account_info(),
         vault,
         system_program_account,
-        amount
+        amount,
     )
 }
 
@@ -118,11 +113,8 @@ pub(crate) fn token_mint_cpi<'info>(
         to: destination.to_account_info(),
         authority: house_pool.to_account_info(),
     };
-    let cpi_context = CpiContext::new(
-        token_program_account.to_account_info(),
-        cpi_accounts,
-    )
-    .with_signer(signer_seeds);
+    let cpi_context = CpiContext::new(token_program_account.to_account_info(), cpi_accounts)
+        .with_signer(signer_seeds);
     token::mint_to(cpi_context, amount)
 }
 
@@ -138,9 +130,6 @@ pub(crate) fn token_burn_cpi<'info>(
         from: source.to_account_info(),
         authority: player.to_account_info(),
     };
-    let cpi_context = CpiContext::new(
-        token_program_account.to_account_info(),
-        cpi_accounts,
-    );
+    let cpi_context = CpiContext::new(token_program_account.to_account_info(), cpi_accounts);
     token::burn(cpi_context, amount)
 }

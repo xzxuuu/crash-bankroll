@@ -14,15 +14,8 @@ use super::{map_math_result, require_vault_solvency, transfer_from_vault};
 
 const TICK_TIMING_TOLERANCE_MS: i64 = 2_000;
 
-fn validate_tick_elapsed(
-    elapsed_ms: u64,
-    start_timestamp: i64,
-    now_timestamp: i64,
-) -> Result<()> {
-    require!(
-        start_timestamp > 0,
-        CrashBankrollError::InvalidElapsed
-    );
+fn validate_tick_elapsed(elapsed_ms: u64, start_timestamp: i64, now_timestamp: i64) -> Result<()> {
+    require!(start_timestamp > 0, CrashBankrollError::InvalidElapsed);
     require!(
         now_timestamp >= start_timestamp,
         CrashBankrollError::InvalidElapsed
@@ -33,8 +26,8 @@ fn validate_tick_elapsed(
     let maximum_elapsed_ms = elapsed_seconds
         .saturating_mul(1_000)
         .saturating_add(TICK_TIMING_TOLERANCE_MS);
-    let elapsed_ms = i64::try_from(elapsed_ms)
-        .map_err(|_| error!(CrashBankrollError::InvalidElapsed))?;
+    let elapsed_ms =
+        i64::try_from(elapsed_ms).map_err(|_| error!(CrashBankrollError::InvalidElapsed))?;
     require!(
         elapsed_ms <= maximum_elapsed_ms,
         CrashBankrollError::InvalidElapsed
@@ -51,8 +44,8 @@ fn validate_tick_verification_instruction(
     const PUBLIC_KEY_OFFSET: usize = 16;
     const SIGNATURE_OFFSET: usize = 48;
     const MESSAGE_OFFSET: usize = 112;
-    let message_size = u16::try_from(message.len())
-        .map_err(|_| error!(CrashBankrollError::InvalidTickProof))?;
+    let message_size =
+        u16::try_from(message.len()).map_err(|_| error!(CrashBankrollError::InvalidTickProof))?;
     let expected_len = MESSAGE_OFFSET
         .checked_add(message.len())
         .ok_or(error!(CrashBankrollError::InvalidTickProof))?;
@@ -165,21 +158,18 @@ pub fn settle_cashout(
         multiplier <= ctx.accounts.user_bet.auto_cashout,
         CrashBankrollError::InvalidAutoCashout
     );
+    require!(elapsed_ms > 0, CrashBankrollError::InvalidElapsed);
     require!(
-        elapsed_ms > 0,
+        elapsed_ms <= MAX_ROUND_ELAPSED_MS,
         CrashBankrollError::InvalidElapsed
     );
-     require!(
-         elapsed_ms <= MAX_ROUND_ELAPSED_MS,
-         CrashBankrollError::InvalidElapsed
-     );
-     validate_tick_elapsed(
-         elapsed_ms,
-         ctx.accounts.round_timing.start_timestamp,
-         ctx.accounts.clock.unix_timestamp,
-     )?;
+    validate_tick_elapsed(
+        elapsed_ms,
+        ctx.accounts.round_timing.start_timestamp,
+        ctx.accounts.clock.unix_timestamp,
+    )?;
 
-     let house_pool_key = ctx.accounts.house_pool.key();
+    let house_pool_key = ctx.accounts.house_pool.key();
     let player_key = ctx.accounts.player.key();
     let message = math::tick_proof_message(
         ctx.program_id,
@@ -350,9 +340,7 @@ mod tests {
         message: &[u8],
         signature: &[u8; 64],
     ) -> Vec<u8> {
-        let mut data = vec![
-            1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0,
-        ];
+        let mut data = vec![1, 0, 48, 0, 255, 255, 16, 0, 255, 255, 112, 0];
         data.extend_from_slice(&(message.len() as u16).to_le_bytes());
         data.extend_from_slice(&[255, 255]);
         data.extend_from_slice(authority.as_ref());
@@ -367,7 +355,9 @@ mod tests {
         let message = b"sol-crash:tick-proof:v1";
         let signature = [7u8; 64];
         let data = canonical_instruction_data(&authority, message, &signature);
-        assert!(validate_tick_verification_instruction(&data, &authority, message, &signature).is_ok());
+        assert!(
+            validate_tick_verification_instruction(&data, &authority, message, &signature).is_ok()
+        );
     }
 
     #[test]
@@ -386,6 +376,8 @@ mod tests {
         let signature = [7u8; 64];
         let mut data = canonical_instruction_data(&authority, message, &signature);
         data[0] = 2;
-        assert!(validate_tick_verification_instruction(&data, &authority, message, &signature).is_err());
+        assert!(
+            validate_tick_verification_instruction(&data, &authority, message, &signature).is_err()
+        );
     }
 }

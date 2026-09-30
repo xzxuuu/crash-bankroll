@@ -15,7 +15,9 @@
     "lint": "eslint scripts && npm run build --workspace @crash/shared && npm run lint --workspace @crash/api && npm run lint --workspace @crash/web && npm run lint --workspace @crash/shared",
     "test": "npm run build --workspace @crash/shared && npm run test --workspace @crash/api && npm run test --workspace @crash/web && npm run test --workspace @crash/shared",
     "typecheck": "npm run build --workspace @crash/shared && npm run typecheck --workspace @crash/api && npm run typecheck --workspace @crash/web && npm run typecheck --workspace @crash/shared",
-    "check": "npm run idl:verify && npm run lint && npm run typecheck && npm run test && npm run build"
+    "check": "npm run idl:verify && npm run fmt && npm run lint && npm run typecheck && npm run test && npm run build",
+    "fmt": "cargo fmt --all --check",
+    "fmt:fix": "cargo fmt --all"
   },
   "engines": {
     "node": ">=22.0.0"

@@ -43,7 +43,10 @@ pub struct SetUnbondingPeriod<'info> {
     pub house_pool: Account<'info, HousePool>,
 }
 
-pub fn set_unbonding_period(ctx: Context<SetUnbondingPeriod>, unbonding_seconds: i64) -> Result<()> {
+pub fn set_unbonding_period(
+    ctx: Context<SetUnbondingPeriod>,
+    unbonding_seconds: i64,
+) -> Result<()> {
     require!(
         (MIN_UNBONDING_SECONDS..=MAX_UNBONDING_SECONDS).contains(&unbonding_seconds),
         CrashBankrollError::InvalidUnbondingPeriod
@@ -79,7 +82,10 @@ pub struct SetMaxPayoutRatio<'info> {
 /// the bankroll. A pool created with too tight a ratio can never accept a normal
 /// bet, and without this it could never be widened. The ratio cannot move while a
 /// round is live so that a round's terms cannot change under a player.
-pub fn set_max_payout_ratio(ctx: Context<SetMaxPayoutRatio>, max_payout_ratio_bps: u16) -> Result<()> {
+pub fn set_max_payout_ratio(
+    ctx: Context<SetMaxPayoutRatio>,
+    max_payout_ratio_bps: u16,
+) -> Result<()> {
     require!(
         (MIN_MAX_PAYOUT_RATIO_BPS..=MAX_MAX_PAYOUT_RATIO_BPS).contains(&max_payout_ratio_bps),
         CrashBankrollError::InvalidPayoutRatio

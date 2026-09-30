@@ -54,23 +54,15 @@ pub mod crash_bankroll {
         instructions::pool::initialize_house_pool(ctx, house_edge_bps, tick_authority)
     }
 
-    pub fn deposit_bankroll(
-        ctx: Context<Deposit>,
-        amount: u64,
-    ) -> Result<()> {
+    pub fn deposit_bankroll(ctx: Context<Deposit>, amount: u64) -> Result<()> {
         instructions::bankroll::deposit_bankroll(ctx, amount)
     }
 
-    pub fn withdraw_bankroll(
-        ctx: Context<WithdrawBankroll>,
-        lp_amount: u64,
-    ) -> Result<()> {
+    pub fn withdraw_bankroll(ctx: Context<WithdrawBankroll>, lp_amount: u64) -> Result<()> {
         instructions::withdrawal::withdraw_bankroll(ctx, lp_amount)
     }
 
-    pub fn claim_withdrawal(
-        ctx: Context<ClaimWithdrawal>,
-    ) -> Result<()> {
+    pub fn claim_withdrawal(ctx: Context<ClaimWithdrawal>) -> Result<()> {
         instructions::withdrawal::claim_withdrawal(ctx)
     }
 
@@ -90,13 +82,7 @@ pub mod crash_bankroll {
         elapsed_ms: u64,
         tick_proof: [u8; 64],
     ) -> Result<()> {
-        instructions::cashout::settle_cashout(
-            ctx,
-            round_id,
-            multiplier,
-            elapsed_ms,
-            tick_proof,
-        )
+        instructions::cashout::settle_cashout(ctx, round_id, multiplier, elapsed_ms, tick_proof)
     }
 
     pub fn commit_game_round(
@@ -105,12 +91,7 @@ pub mod crash_bankroll {
         server_hash_commit: [u8; 32],
         client_seed_commit: [u8; 32],
     ) -> Result<()> {
-        instructions::game::commit_game_round(
-            ctx,
-            round_id,
-            server_hash_commit,
-            client_seed_commit,
-        )
+        instructions::game::commit_game_round(ctx, round_id, server_hash_commit, client_seed_commit)
     }
 
     pub fn start_round(
@@ -152,10 +133,7 @@ pub mod crash_bankroll {
         instructions::game::finalize_round(ctx, round_id, revealed_seed)
     }
 
-    pub fn set_pause(
-        ctx: Context<SetPause>,
-        is_paused: bool,
-    ) -> Result<()> {
+    pub fn set_pause(ctx: Context<SetPause>, is_paused: bool) -> Result<()> {
         instructions::pause::set_pause(ctx, is_paused)
     }
 
