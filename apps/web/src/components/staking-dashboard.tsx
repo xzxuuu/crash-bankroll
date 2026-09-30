@@ -10,7 +10,7 @@ import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { formatLamports, parseSolAmount } from "@/lib/amounts";
 import { useOnchainGateway, type WithdrawalStatus } from "@/lib/transaction-gateway";
 import { withdrawalMaturity } from "@/lib/withdrawal-maturity";
-import { withdrawalRefusal } from "@/lib/withdrawal-guard";
+import { depositRefusal, withdrawalRefusal } from "@/lib/withdrawal-guard";
 
 const MAX_U64 = (1n << 64n) - 1n;
 type StakingActionState = "idle" | "pending" | "success" | "error";
@@ -104,12 +104,17 @@ export function StakingDashboard() {
         setMessage("SOL balance is stale or unavailable. Refresh it before depositing.");
         return;
       }
-      if (depositLamports === null || depositLamports <= 0n || depositLamports > MAX_U64) {
+      if (depositLamports === null || depositLamports > MAX_U64) {
         setMessage("Enter a positive SOL amount that fits an unsigned 64-bit integer.");
         return;
       }
       if (depositLamports > balance - onchain.feeReserveLamports) {
         setMessage("Deposit amount plus the transaction fee reserve exceeds available SOL.");
+        return;
+      }
+      const refusal = depositRefusal(bankroll, { amountLamports: depositLamports });
+      if (refusal !== undefined) {
+        setMessage(refusal);
         return;
       }
       setDepositState("pending");

@@ -1,4 +1,4 @@
-import { withdrawalAmount, type BankrollState } from "@crash/shared";
+import { mintAmountForDeposit, withdrawalAmount, type BankrollState } from "@crash/shared";
 
 /**
  * Whether the pool will accept a withdrawal queue, and why not.
@@ -46,6 +46,38 @@ export const withdrawalRefusal = (
   if (amount <= 0n) {
     // floor(lp * bankroll / supply) came out at nothing, so the program would refuse it
     return "That hSOL amount is too small to be worth any SOL at the current pool ratio.";
+  }
+  return undefined;
+};
+/**
+ * Whether the pool will accept a deposit, and why not.
+ *
+ * The program refuses a deposit into a paused pool and refuses one that would mint no LP at
+ * all. The second is the mirror of the withdrawal case: the LP minted is floor of the deposit
+ * times the supply over the bankroll, so on a pool that has grown faster than the deposit,
+ * a small deposit can be worth no LP token at all. The player's SOL is real, the balance check
+ * passes, and the program refuses with an invalid amount.
+ */
+export const depositRefusal = (
+  bankroll: BankrollState | null,
+  input: { readonly amountLamports: bigint }
+): string | undefined => {
+  if (bankroll === null) {
+    return undefined;
+  }
+  if (bankroll.paused) {
+    return "Deposits are paused while the pool is paused. Deposits are the direction a pause exists to stop, and queued withdrawals still unbond and pay out.";
+  }
+  if (input.amountLamports <= 0n) {
+    return "Enter a SOL amount greater than zero.";
+  }
+  const minted = mintAmountForDeposit(
+    input.amountLamports,
+    bankroll.totalSolStaked,
+    bankroll.lpSupply
+  );
+  if (minted <= 0n) {
+    return "That SOL amount is too small to mint any LP at the current pool ratio.";
   }
   return undefined;
 };

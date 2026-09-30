@@ -49,6 +49,13 @@ A client that copied the program's list literally would close the form during th
 refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
 `waiting` on chain, and `active` is `active`.
 
+The same rule was missing in three places before it was missing in one, which is the whole
+argument for checking the pattern rather than the site. `lib/program-rules.test.ts` is the
+answer to that: it walks every rule the program refuses a transaction for and asserts the
+client covers it, so a fourth miss fails a test rather than depending on someone happening to
+look. It is verified as a real gate by removing a rule and watching it fail, which caught that
+the first version of it was too weak to notice.
+
 A pause stops new risk rather than freezing players who are owed, and the client has to say so
 in the place it matters. The websocket already carries the pool's paused flag and the staking
 panel shows it as a vault status, but the bet form did not look at it, so a player whose pool was

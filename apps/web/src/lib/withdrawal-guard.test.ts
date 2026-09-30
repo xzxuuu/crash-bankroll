@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BankrollState } from "@crash/shared";
 
-import { withdrawalRefusal } from "./withdrawal-guard";
+import { depositRefusal, withdrawalRefusal } from "./withdrawal-guard";
 
 const bankroll = (overrides: Partial<BankrollState> = {}): BankrollState => ({
   totalSolStaked: 1_000_000_000n,
@@ -70,6 +70,44 @@ describe("withdrawalRefusal", () => {
 
   it("refuses zero", () => {
     expect(check({ lpAmount: 0n })).toMatch(/greater than zero/i);
+  });
+
+  it("says nothing before the bankroll has been read", () => {
+    expect(check({}, null)).toBeUndefined();
+  });
+});
+describe("depositRefusal", () => {
+  const check = (
+    input: Partial<{ amountLamports: bigint }> = {},
+    pool: BankrollState | null = bankroll()
+  ) => depositRefusal(pool, { amountLamports: input.amountLamports ?? 1_000_000n });
+
+  it("accepts an ordinary deposit", () => {
+    expect(check()).toBeUndefined();
+  });
+
+  it("refuses while the pool is paused", () => {
+    // the third place this same rule was missing, after the bet form and the withdrawal form
+    const reason = check({}, bankroll({ paused: true }));
+    expect(reason).toMatch(/paused/i);
+    expect(reason).toMatch(/withdrawals still unbond/i);
+  });
+
+  it("refuses a deposit that would mint no LP", () => {
+    // The LP minted is floor(deposit * supply / bankroll), so a deposit far smaller than the
+    // bankroll's share of the supply floors to nothing: real SOL arrives, the balance check
+    // passes, and the program refuses it as an invalid amount.
+    const pool = bankroll({ totalSolStaked: 1_000_000_000_000n, lpSupply: 1n });
+    expect(check({ amountLamports: 1n }, pool)).toMatch(/too small/i);
+  });
+
+  it("accepts the same amount once the supply can back it", () => {
+    const pool = bankroll({ totalSolStaked: 1n, lpSupply: 1_000_000_000_000n });
+    expect(check({ amountLamports: 1n }, pool)).toBeUndefined();
+  });
+
+  it("refuses zero", () => {
+    expect(check({ amountLamports: 0n })).toMatch(/greater than zero/i);
   });
 
   it("says nothing before the bankroll has been read", () => {
