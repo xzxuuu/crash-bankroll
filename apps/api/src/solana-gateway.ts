@@ -702,10 +702,6 @@ export class SolanaGateway implements ChainGateway {
           accountField(account, "totalPayout", "total_payout"),
           "GameRound.totalPayout"
         ),
-        totalCashedStaked: parseRequiredBigInt(
-          accountField(account, "totalCashedStaked", "total_cashed_staked"),
-          "GameRound.totalCashedStaked"
-        ),
         ...(startSlot === 0n ? {} : { startSlot: Number(startSlot) }),
         ...(hasRevealedSeed ? { revealedSeed } : {}),
         ...(crashMultiplier === undefined ? {} : { crashMultiplier })

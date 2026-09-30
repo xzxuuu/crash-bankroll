@@ -133,21 +133,14 @@ const reclaimWith = async (gateway: SolanaGateway): Promise<void> => {
     return;
   }
   if (round.totalWagered !== 0n) {
-    // A crashed round whose stakes are all cashed out is safe to reclaim even though it held
-    // wagers: the crash has passed, every payout has been made, and voiding computes the
-    // uncashed remainder as wagered less cashed, which is zero, so there is nothing to return
-    // and nothing to lose. Leaving it alone strands the pool instead, because a pool with a
-    // live round cannot start another, and a test that failed part way through is exactly how
-    // one gets left here.
-    // absent means the chain did not report it, which is not the same as all of it being paid
-    const allCashedOut = round.totalCashedStaked === round.totalWagered;
-    if (round.status !== "crashed" || !allCashedOut) {
-      const uncashed = round.totalCashedStaked === undefined
-        ? round.totalWagered
-        : round.totalWagered - round.totalCashedStaked;
-      console.warn(`round ${roundId} holds ${uncashed} uncashed and was left alone`);
-      return;
-    }
+    // A crashed round takes the no grace path, which the program gates on total wagered being
+    // zero outright, so a crashed round that took wagers cannot be voided however much of it
+    // has been paid out. That gate is not about money at risk, it is about the accounting: a
+    // void returns wagered less cashed, so voiding a round whose payouts already went out
+    // would be a second settlement. Left alone it is recoverable by finalizing, which is the
+    // only thing that closes a crashed round holding wagers.
+    console.warn(`round ${roundId} holds ${round.totalWagered} wagered and was left alone`);
+    return;
   }
   // reclaiming without waiting out the grace needs the round crashed first, and a round
   // holding no wagers exposes no player funds, so the crash point only has to be well formed
@@ -405,7 +398,6 @@ describeChain("solana gateway against a local validator", () => {
       // a round that took no wagers has nothing cashed out, which is what makes it safe for
       // the cleanup to reclaim without asking an operator
       expect(settled?.totalWagered).toBe(0n);
-      expect(settled?.totalCashedStaked).toBe(0n);
     } finally {
       await gateway.close();
     }
@@ -1026,12 +1018,27 @@ describeChain("solana gateway against a local validator", () => {
       // How much of the wagering has been paid out is what tells a reclaim whether a crashed
       // round still holds anything, since voiding returns wagered less this. Read it back
       // rather than trusting that the field is wired up.
-      // Two players staked the same amount and only one of them was paid, the other having
-      // set a target the round never reached. How much of the wagering has been cashed out
-      // counts only the one that was paid, and that is the number a reclaim turns on: a bet
-      // that was refused is still the player's money and still has to come back.
+      // Two players staked the same amount and only one of them was paid, the other having set
+      // a target the round never reached. Both stakes stay counted as wagered while only the
+      // paid one is cashed, which is what a void would subtract: uncashed is wagered less
+      // cashed, so a round that counted the refused bet as cashed would return a player's
+      // stake to the house on top of having refused to pay it.
       expect(settled?.totalWagered).toBe(BigInt(betAmount) * 2n);
-      expect(settled?.totalCashedStaked).toBe(BigInt(betAmount));
+      const accountProgram = new Program<Idl>(
+        { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: programId.toBase58() },
+        new AnchorProvider(
+          new Connection(required("CHAIN_E2E_RPC"), "confirmed"),
+          new Wallet(authorityKeypair()),
+          { commitment: "confirmed" }
+        )
+      );
+      const onChainRound = await (
+        accountProgram.account as unknown as {
+          gameRound: { fetch: (address: PublicKey, commitment: string) => Promise<Record<string, unknown>> };
+        }
+      ).gameRound.fetch(roundPublicKey(programId, roundId), "confirmed");
+      expect(BigInt(onChainRound.totalCashedStaked as bigint)).toBe(BigInt(betAmount));
+      expect(BigInt(onChainRound.totalWagered as bigint)).toBe(BigInt(betAmount) * 2n);
       const afterFinalize = await gateway.getBankrollState();
       expect(afterFinalize.bankroll.activeWagerReserve).toBe(0n);
       expect(afterFinalize.bankroll.activeProfitReserve).toBe(0n);
