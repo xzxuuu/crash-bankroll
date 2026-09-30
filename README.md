@@ -40,6 +40,15 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+A pause stops new risk rather than freezing players who are owed, and the client has to say so
+in the place it matters. The websocket already carries the pool's paused flag and the staking
+panel shows it as a vault status, but the bet form did not look at it, so a player whose pool was
+paused was offered a form, signed a transaction, and watched the program refuse it. The guard
+lives in `lib/bet-guard` with its own tests, since the client tests that directory as pure logic
+and a component test would need a renderer this project does not have. It refuses only once the
+bankroll has been read: until then the form has nothing to refuse on, and turning a bet away
+because a message has not arrived yet is worse than the pause it is watching for.
+
 The post crash sweep is covered by a test that gives it a round of a hundred and twenty
 players who are all owed, and requires the engine to keep answering status reads while the
 sweep works through them, then to settle the round having paid every one. The sweep runs off

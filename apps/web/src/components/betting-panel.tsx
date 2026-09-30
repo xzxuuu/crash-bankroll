@@ -11,6 +11,7 @@ import {
 import type { PublicKey } from "@solana/web3.js";
 import { formatLamports, parseMultiplier, parseSolAmount } from "@/lib/amounts";
 import type { MutationReceipt, OnchainGateway } from "@/lib/transaction-gateway";
+import { POOL_PAUSED_MESSAGE, poolAcceptsBets } from "@/lib/bet-guard";
 
 const MAX_U64 = (1n << 64n) - 1n;
 
@@ -113,6 +114,10 @@ export function BettingPanel({
       projectedPayout * 10_000n > bankroll!.totalSolStaked * BigInt(maxPayoutRatioBps)
     ) {
       setFormError("The house cannot cover this payout at the current bankroll size.");
+      return;
+    }
+    if (!poolAcceptsBets(bankroll)) {
+      setFormError(POOL_PAUSED_MESSAGE);
       return;
     }
     if (!roundOpen) {
