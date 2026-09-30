@@ -40,6 +40,15 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+The engine and the program do not use the same vocabulary for a round, and it matters when
+checking whether the client mirrors the program. The program has no countdown status at all:
+its statuses are waiting, active, crashed, settled and voided, and it accepts a bet only while a
+round is waiting or active. The engine counts down before the round starts on chain, so its
+countdown sits over a chain round that is still waiting, and a bet placed during it is accepted.
+A client that copied the program's list literally would close the form during the countdown and
+refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
+`waiting` on chain, and `active` is `active`.
+
 A pause stops new risk rather than freezing players who are owed, and the client has to say so
 in the place it matters. The websocket already carries the pool's paused flag and the staking
 panel shows it as a vault status, but the bet form did not look at it, so a player whose pool was
