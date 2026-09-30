@@ -1,6 +1,5 @@
 import {
   equalBytes,
-  MULTIPLIER_SCALE,
   randomSeed,
   seedCommitment,
   type BankrollState
@@ -54,6 +53,11 @@ interface MockBetState {
   readonly autoCashout: number;
   claimed: boolean;
   payout?: bigint;
+  // The multiplier the payout was made at, recorded rather than recovered. A payout is a
+  // truncated division, so the multiplier cannot be read back out of it: a bet of 7 lamports
+  // settled at 1.50x pays 10, and 1000/7 is 1.42x. Anything that reconstructed the multiplier
+  // from the payout would report a settlement the chain never made.
+  settledMultiplier?: number;
   // Kept so getBetPlacedEvents can hand back a bet the way the chain would. The backfill
   // re-reads the round's bets after a bet event is missed, which is how a stake placed on
   // chain still reaches the engine, so a mock that cannot answer that read is a mock in
@@ -217,6 +221,7 @@ export class MockGateway implements ChainGateway {
     if (bet !== undefined) {
       bet.claimed = true;
       bet.payout = input.payout;
+      bet.settledMultiplier = input.multiplier;
     }
     return this.confirm("cashout_settled", input.roundId);
   }
@@ -276,10 +281,7 @@ export class MockGateway implements ChainGateway {
     if (bet === undefined) {
       return undefined;
     }
-    const settledMultiplier =
-      bet.payout === undefined || bet.amount === 0n
-        ? undefined
-        : Number((bet.payout * BigInt(MULTIPLIER_SCALE)) / bet.amount);
+    const settledMultiplier = bet.settledMultiplier;
     return {
       betId: bet.betId,
       amount: bet.amount,

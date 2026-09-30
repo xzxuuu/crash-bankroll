@@ -516,6 +516,80 @@ async function recoveryHarness(mode: "before" | "after"): Promise<{
 }
 
 describe("crash engine", () => {
+  it("reports a settlement at the multiplier it was actually paid, not one recovered from the payout", async () => {
+    // A payout is a truncated division, so the multiplier it was made at cannot be read back
+    // out of it: a bet of 7 lamports settled at 1.50x pays 10, and 1000/7 is 1.42x. The mock
+    // used to recover it that way, so it could tell the engine that a bet settled at a
+    // multiplier the chain never paid. The engine decides what to do with a settlement partly
+    // from this, so a wrong answer here hides a real bug or invents one.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `mult-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      // small enough that the truncated payout does not divide back to the multiplier
+      const cases = [
+        { amount: 7n, multiplier: 150 },
+        { amount: 999n, multiplier: 101 },
+        { amount: 3n, multiplier: 101 }
+      ];
+      let index = 0;
+      for (const testCase of cases) {
+        const player = encodeBase58(new Uint8Array(32).fill(90 + index));
+        gateway.emitBetPlaced({
+          roundId: 0,
+          player,
+          amount: testCase.amount,
+          autoCashout: testCase.multiplier,
+          reservedProfit: 0n,
+          betId: `mult-bet-${index}`,
+          signature: encodeBase58(new Uint8Array(64).fill(90 + index)),
+          slot: 1 + index
+        });
+        index += 1;
+      }
+      await flush();
+      for (const [position, testCase] of cases.entries()) {
+        const player = encodeBase58(new Uint8Array(32).fill(90 + position));
+        await gateway.settleCashout({
+          roundId: 0,
+          player,
+          amount: testCase.amount,
+          multiplier: testCase.multiplier,
+          payout: (testCase.amount * BigInt(testCase.multiplier)) / 100n,
+          betId: `mult-bet-${position}`,
+          autoCashout: testCase.multiplier,
+          reservedProfit: 0n
+        } as never);
+        const state = await gateway.getBetState(0, player);
+        expect(state?.cashedOutMultiplier).toBe(testCase.multiplier);
+        expect(state?.payout).toBe((testCase.amount * BigInt(testCase.multiplier)) / 100n);
+      }
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("moves from countdown to active and crashes at the derived boundary", async () => {
     const { engine, scheduler } = await harness();
     try {

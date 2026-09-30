@@ -65,6 +65,12 @@ property that cannot fail is not covering anything, and the first version of the
 assertion passed with the plus one removed, which is why the value is now pinned directly
 rather than through a lower bound.
 
+The mock chain records the multiplier a bet was settled at rather than recovering it from the
+payout. A payout is a truncated division, so the multiplier is not in it: a bet of 7 lamports
+settled at 1.50x pays 10, and recovering gives 1.42x. The real gateway reads the multiplier
+from a stored field, so the mock was the one place in the codebase reporting a settlement the
+chain never made, and the engine decides what to do with a settlement partly from that answer.
+
 The mock chain answers `getBetPlacedEvents`, so the recovery path is testable without a
 validator. A bet is on chain whether or not the engine saw the event, and a missed
 subscription message is an ordinary kind of loss rather than a fault, so the pre crash drain
