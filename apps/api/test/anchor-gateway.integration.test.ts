@@ -133,19 +133,30 @@ const reclaimWith = async (gateway: SolanaGateway): Promise<void> => {
     return;
   }
   if (round.totalWagered !== 0n) {
-    console.warn(`round ${roundId} holds wagers and was left alone`);
-    return;
+    // A crashed round whose stakes are all cashed out is safe to reclaim even though it held
+    // wagers: the crash has passed, every payout has been made, and voiding computes the
+    // uncashed remainder as wagered less cashed, which is zero, so there is nothing to return
+    // and nothing to lose. Leaving it alone strands the pool instead, because a pool with a
+    // live round cannot start another, and a test that failed part way through is exactly how
+    // one gets left here.
+    const allCashedOut = round.totalCashedStaked === round.totalWagered;
+    if (round.status !== "crashed" || !allCashedOut) {
+      console.warn(`round ${roundId} holds ${round.totalWagered - round.totalCashedStaked} uncashed and was left alone`);
+      return;
+    }
   }
   // reclaiming without waiting out the grace needs the round crashed first, and a round
   // holding no wagers exposes no player funds, so the crash point only has to be well formed
-  await gateway
-    .markCrashed({
-      roundId,
-      crashAt: 0,
-      crashMultiplier: 100,
-      outcomeDigest: new Uint8Array(32)
-    })
-    .catch(() => undefined);
+  if (round.status !== "crashed") {
+    await gateway
+      .markCrashed({
+        roundId,
+        crashAt: 0,
+        crashMultiplier: 100,
+        outcomeDigest: new Uint8Array(32)
+      })
+      .catch(() => undefined);
+  }
   const programId = new PublicKey(required("CHAIN_E2E_PROGRAM_ID"));
   const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
   const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
