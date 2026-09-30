@@ -672,7 +672,6 @@ export class SolanaGateway implements ChainGateway {
       const crashMultiplier = parseOptionalMultiplier(
         accountField(account, "crashMultiplier", "crash_multiplier")
       );
-      const cashedStaked = account["totalCashedStaked"] ?? account["total_cashed_staked"];
       const startSlot = parseRequiredBigInt(
         accountField(account, "startSlot", "start_slot"),
         "GameRound.startSlot"
@@ -703,14 +702,10 @@ export class SolanaGateway implements ChainGateway {
           accountField(account, "totalPayout", "total_payout"),
           "GameRound.totalPayout"
         ),
-        ...(cashedStaked === undefined
-          ? {}
-          : {
-              totalCashedStaked: parseRequiredBigInt(
-                accountField(account, "totalCashedStaked", "total_cashed_staked"),
-                "GameRound.totalCashedStaked"
-              )
-            }),
+        totalCashedStaked: parseRequiredBigInt(
+          accountField(account, "totalCashedStaked", "total_cashed_staked"),
+          "GameRound.totalCashedStaked"
+        ),
         ...(startSlot === 0n ? {} : { startSlot: Number(startSlot) }),
         ...(hasRevealedSeed ? { revealedSeed } : {}),
         ...(crashMultiplier === undefined ? {} : { crashMultiplier })

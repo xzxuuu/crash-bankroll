@@ -413,7 +413,8 @@ behind. A lamport or two is that. A material delta is not, and the script fails 
 also names a round that is crashed while holding wagers, which is stranded: a pool cannot
 start another while a round is live, and reclaiming needs a revealed seed that a suite holds
 only in a terminal file it deletes when it finishes. The chain suite's cleanup therefore takes
-a crashed round whose stakes are already all cashed out, since voiding computes the uncashed
+a crashed round whose stakes are already all cashed out, judged from the chain's own total
+rather than the engine's belief, since voiding computes the uncashed
 remainder as wagered less cashed, and there is then nothing left to lose.
 
 The crash cap is worth stating precisely, because it is easy to misread as applying always.

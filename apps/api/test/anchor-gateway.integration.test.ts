@@ -402,6 +402,10 @@ describeChain("solana gateway against a local validator", () => {
       const settled = await gateway.getRoundState(roundId);
       expect(settled?.status).toBe("settled");
       expect(settled?.crashMultiplier).toBe(derivation.crashMultiplier);
+      // a round that took no wagers has nothing cashed out, which is what makes it safe for
+      // the cleanup to reclaim without asking an operator
+      expect(settled?.totalWagered).toBe(0n);
+      expect(settled?.totalCashedStaked).toBe(0n);
     } finally {
       await gateway.close();
     }
@@ -1019,6 +1023,15 @@ describeChain("solana gateway against a local validator", () => {
       const settled = await gateway.getRoundState(roundId);
       expect(settled?.status).toBe("settled");
       expect(settled?.totalPayout).toBe((BigInt(betAmount) * BigInt(target)) / 100n);
+      // How much of the wagering has been paid out is what tells a reclaim whether a crashed
+      // round still holds anything, since voiding returns wagered less this. Read it back
+      // rather than trusting that the field is wired up.
+      // Two players staked the same amount and only one of them was paid, the other having
+      // set a target the round never reached. How much of the wagering has been cashed out
+      // counts only the one that was paid, and that is the number a reclaim turns on: a bet
+      // that was refused is still the player's money and still has to come back.
+      expect(settled?.totalWagered).toBe(BigInt(betAmount) * 2n);
+      expect(settled?.totalCashedStaked).toBe(BigInt(betAmount));
       const afterFinalize = await gateway.getBankrollState();
       expect(afterFinalize.bankroll.activeWagerReserve).toBe(0n);
       expect(afterFinalize.bankroll.activeProfitReserve).toBe(0n);
