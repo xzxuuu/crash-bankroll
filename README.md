@@ -410,9 +410,11 @@ should be checkable against the chain rather than only against a mock. Set
 It reports the unaccounted amount rather than a yes or a no, because a withdrawal is the one
 other thing that moves the bankroll and a withdrawal amount is floored, so its remainder stays
 behind. A lamport or two is that. A material delta is not, and the script fails on one. It
-also names a round that is crashed while holding wagers, which is stranded: the cleanup
-deliberately refuses to void a round with player funds in it, so the pool cannot move on until
-an operator settles it.
+also names a round that is crashed while holding wagers, which is stranded: a pool cannot
+start another while a round is live, and reclaiming needs a revealed seed that a suite holds
+only in a terminal file it deletes when it finishes. The chain suite's cleanup therefore takes
+a crashed round whose stakes are already all cashed out, since voiding computes the uncashed
+remainder as wagered less cashed, and there is then nothing left to lose.
 
 The crash cap is worth stating precisely, because it is easy to misread as applying always.
 A cashout is bounded by the tick proof while the round is live, and only once the round has
