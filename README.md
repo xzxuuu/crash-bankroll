@@ -369,6 +369,23 @@ identical to that commit. The later commits touched tests and formatting only. S
 cashout proof applies to the program in the tree, and that is now checkable rather than
 asserted.
 
+### Reading the money back off a cluster
+
+`scripts/local-chain/devnet-audit.mjs <programId> <authorityKeypair.json>` reads the bankroll
+and every round back off a cluster and checks that the money adds up: the sum of each round's
+wagered minus paid, against the pool's staked total less what was deposited. That
+reconciliation is the thing a player is trusting when the numbers stop looking right, so it
+should be checkable against the chain rather than only against a mock. Set
+`DEVNET_DEPOSIT_LAMPORTS` when the deposit was not 4 SOL.
+
+The crash cap is worth stating precisely, because it is easy to misread as applying always.
+A cashout is bounded by the tick proof while the round is live, and only once the round has
+crashed is it also bounded by the outcome. That is what the pre crash window is for: a player
+who took their target during the round did so against a bound the engine signed. It also
+means a payout above the round's committed `crash_multiplier` is not by itself a fault, if it
+happened before the crash, and a round whose committed crash is 1x is scheduled to crash at
+zero elapsed time, so the engine never offers a window for one.
+
 ## Devnet
 
 The current build is deployed to devnet and the post crash payout path has been run there
