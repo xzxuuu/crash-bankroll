@@ -67,23 +67,44 @@ for (let roundId = 0; roundId < Number(pool.nextRoundId); roundId += 1) {
   const status = Object.keys(round.status)[0];
   wagered += BigInt(round.totalWagered);
   paid += BigInt(round.totalPayout);
-  const flag =
-    BigInt(round.totalPayout) > BigInt(round.totalWagered) && round.crashMultiplier <= 100
-      ? "  <-- payout above wager at 1x"
-      : "";
+  const notes = [];
+  if (BigInt(round.totalPayout) > BigInt(round.totalWagered) && round.crashMultiplier <= 100) {
+    notes.push("payout above wager at 1x");
+  }
+  // A crashed round holding wagers is not reclaimable by the cleanup, which deliberately
+  // refuses to void a round with player funds in it. It blocks the pool until an operator
+  // settles it, so it is worth saying out loud rather than leaving in the table.
+  if (status === "crashed" && round.totalWagered > 0) {
+    notes.push("STRANDED: crashed holding wagers, the pool cannot move on");
+  }
+  if (status === "active" || status === "countdown") {
+    notes.push("live round");
+  }
   console.log(
     `round ${roundId}: ${status.padEnd(8)} crash=${String(round.crashMultiplier).padStart(4)} ` +
       `wagered=${String(round.totalWagered).padStart(9)} payout=${String(round.totalPayout).padStart(9)}` +
-      `${flag}`
+      (notes.length === 0 ? "" : `  <-- ${notes.join("; ")}`)
   );
 }
 const staked = BigInt(pool.totalSolStaked);
 console.log(`sum of round profit = ${wagered - paid} lamports`);
 const deposit = BigInt(process.env.DEVNET_DEPOSIT_LAMPORTS ?? 4_000_000_000);
+const delta = staked - deposit - (wagered - paid);
+const absolute = delta < 0n ? -delta : delta;
+
+// Rounds are supposed to account for every lamport the bankroll gained or lost. A withdrawal
+// is the one other thing that moves it, and a withdrawal amount is floored, so the remainder
+// stays in the bankroll rather than being paid out. A small delta is therefore what a floored
+// withdrawal looks like from here, and a large one is something no round accounts for.
+const material = absolute > 1_000n;
 console.log(`staked - deposit   = ${staked - deposit} lamports`);
+console.log(`rounds account for = ${wagered - paid} lamports`);
+console.log(`unaccounted        = ${delta} lamports`);
 console.log(
-  `reconciles: ${staked - deposit === wagered - paid ? "yes" : "NO, investigate"}` +
-    (process.env.DEVNET_DEPOSIT_LAMPORTS === undefined
-      ? " (against an assumed 4 SOL deposit; set DEVNET_DEPOSIT_LAMPORTS to be exact)"
-      : "")
+  material
+    ? `MATERIAL: ${absolute} lamports are not explained by any round, which is dust from rounding gone wrong`
+    : `within dust: a floored withdrawal leaves its remainder behind, and that is ${absolute} lamports`
 );
+if (material) {
+  process.exitCode = 1;
+}

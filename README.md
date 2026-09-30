@@ -407,6 +407,13 @@ reconciliation is the thing a player is trusting when the numbers stop looking r
 should be checkable against the chain rather than only against a mock. Set
 `DEVNET_DEPOSIT_LAMPORTS` when the deposit was not 4 SOL.
 
+It reports the unaccounted amount rather than a yes or a no, because a withdrawal is the one
+other thing that moves the bankroll and a withdrawal amount is floored, so its remainder stays
+behind. A lamport or two is that. A material delta is not, and the script fails on one. It
+also names a round that is crashed while holding wagers, which is stranded: the cleanup
+deliberately refuses to void a round with player funds in it, so the pool cannot move on until
+an operator settles it.
+
 The crash cap is worth stating precisely, because it is easy to misread as applying always.
 A cashout is bounded by the tick proof while the round is live, and only once the round has
 crashed is it also bounded by the outcome. That is what the pre crash window is for: a player
