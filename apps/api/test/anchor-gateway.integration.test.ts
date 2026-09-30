@@ -50,9 +50,34 @@ const bytes = (value: number): Uint8Array => {
 // Every test here commits its round from the same deterministic seed chain, so the server
 // seed for a round can be derived rather than threaded through the test, which keeps the
 // cleanup below independent of what each test happens to have in scope.
-const testServerSeed = (roundId: number): Uint8Array => {
+//
+// The chain is indexed by the absolute round id, so a chain sized for a pool that starts at
+// round zero runs out on a pool that has already been through some rounds. That is fine on a
+// throwaway validator and is exactly what made this suite unusable against devnet, where the
+// pool keeps the round ids it has already used. The chain is therefore sized from where the
+// pool actually is, and read once: the whole file commits fewer rounds than the slack that
+// leaves, so a stale reading is still deep enough for every test that follows.
+let chainDepthCache: number | undefined;
+
+const chainDepth = async (): Promise<number> => {
+  if (chainDepthCache !== undefined) {
+    return chainDepthCache;
+  }
+  const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
+  const authority = authorityKeypair();
+  const program = new Program<Idl>(
+    { ...(JSON.parse(readFileSync(idlPath(), "utf8")) as Idl), address: required("CHAIN_E2E_PROGRAM_ID") },
+    new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" })
+  );
+  const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
+  const pool = await housePoolOf(program).fetch(housePool, "confirmed");
+  chainDepthCache = 16 + Number(pool.nextRoundId as bigint);
+  return chainDepthCache;
+};
+
+const testServerSeed = (roundId: number, depth: number): Uint8Array => {
   let seed: Uint8Array = seedChainTerminal();
-  for (let index = 0; index < 15 - roundId; index += 1) {
+  for (let index = 0; index < depth - 1 - roundId; index += 1) {
     seed = Uint8Array.from(createHash("sha256").update(seed).digest());
   }
   return seed;
@@ -83,7 +108,7 @@ const reclaimStrandedRound = async (): Promise<void> => {
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       // required in anchor mode; nothing here reads it, the seed is derived above
       SEED_TERMINAL_PATH: terminalFile(),
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       // the pool's edge is fixed at creation, so the config has to agree with the chain
       HOUSE_EDGE_BPS: "500"
     }),
@@ -130,7 +155,7 @@ const reclaimWith = async (gateway: SolanaGateway): Promise<void> => {
     new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" })
   );
   await methodsOf(program)
-    .voidRound(new BN(roundId), [...testServerSeed(roundId)])
+    .voidRound(new BN(roundId), [...testServerSeed(roundId, await chainDepth())])
     .accountsStrict({
       authority: authority.publicKey,
       housePool,
@@ -312,7 +337,7 @@ describeChain("solana gateway against a local validator", () => {
       }
 
       const roundId = 0;
-      const lifecycleChain = await createSmallSeedChain(16, seedChainTerminal());
+      const lifecycleChain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
       const serverSeed = lifecycleChain.get(roundId);
       const clientSeed = bytes(3);
       const commitment = await seedCommitment(serverSeed);
@@ -384,7 +409,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -395,7 +420,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = chain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 5);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
@@ -518,7 +543,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -529,7 +554,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const intruder = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = chain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 3);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps: 500 });
@@ -653,7 +678,7 @@ describeChain("solana gateway against a local validator", () => {
       expect(gross).toBeLessThanOrEqual(ceilingFor(widened));
 
       const secondRound = (await gateway.getBankrollState()).nextRoundId;
-      const secondChain = await createSmallSeedChain(16, seedChainTerminal());
+      const secondChain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
       const secondServerSeed = secondChain.get(secondRound);
       const secondClientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 17);
       const secondDerivation = await deriveCrash({
@@ -731,7 +756,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -744,7 +769,7 @@ describeChain("solana gateway against a local validator", () => {
     // the player who sets a target the round cannot reach, and so loses
     const unreachable = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = chain.get(roundId);
     // The crash outcome sits in a narrow band above the target, and low enough that
     // waiting for the tick bound to rise above the outcome takes seconds rather than
@@ -987,7 +1012,7 @@ describeChain("solana gateway against a local validator", () => {
       // a crash point the seed does not produce can never be settled, which is what
       // makes the cap above meaningful rather than a promise
       const liarRound = (await gateway.getBankrollState()).nextRoundId;
-      const liarChain = await createSmallSeedChain(16, seedChainTerminal());
+      const liarChain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
       const liarServerSeed = liarChain.get(liarRound);
       const liarClientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 71);
       const liarDerivation = await deriveCrash({
@@ -1073,7 +1098,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalPath,
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -1084,7 +1109,7 @@ describeChain("solana gateway against a local validator", () => {
     const authority = authorityKeypair();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = chain.get(roundId);
     // find a client seed whose crash lands well above a realistic auto cashout target,
     // so the missed payout is clearly a loss rather than a break-even
@@ -1190,7 +1215,7 @@ describeChain("solana gateway against a local validator", () => {
         ? {}
         : { TICK_SIGNER_KEYPAIR_PATH: process.env.CHAIN_E2E_TICK_SIGNER_KEYPAIR }),
       SEED_TERMINAL_PATH: terminalFile(),
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -1200,7 +1225,7 @@ describeChain("solana gateway against a local validator", () => {
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
     const houseEdgeBps = 500;
-    const sharedChain = await createSmallSeedChain(16, seedChainTerminal());
+    const sharedChain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = sharedChain.get(roundId);
     const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 61);
     const derivation = await deriveCrash({ serverSeed, clientSeed, roundId, houseEdgeBps });
@@ -1416,7 +1441,7 @@ describeChain("solana gateway against a local validator", () => {
       RELAYER_KEYPAIR_PATH: required("CHAIN_E2E_RELAYER_KEYPAIR"),
       TICK_SIGNER_KEYPAIR_PATH: required("CHAIN_E2E_TICK_SIGNER_KEYPAIR"),
       SEED_TERMINAL_PATH: terminalFile(),
-      SEED_CHAIN_DEPTH: "16",
+      SEED_CHAIN_DEPTH: String(await chainDepth()),
       HOUSE_EDGE_BPS: "500"
     });
     const gateway = new SolanaGateway({ config, logger: silentLogger });
@@ -1445,7 +1470,7 @@ describeChain("solana gateway against a local validator", () => {
     const depositor = Keypair.generate();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
-    const chain = await createSmallSeedChain(16, seedChainTerminal());
+    const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
     const serverSeed = chain.get(roundId);
     // twice the stake, so the bet holds a real profit reserve
     const target = 200;
@@ -1803,7 +1828,7 @@ describeChain("solana gateway against a local validator", () => {
       provider
     );
     try {
-      const chain = await createSmallSeedChain(16, seedChainTerminal());
+      const chain = await createSmallSeedChain(await chainDepth(), seedChainTerminal());
       const serverSeed = chain.get(roundId);
       const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 10);
       const derivation = await deriveCrash({

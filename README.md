@@ -279,6 +279,17 @@ brew install postgresql@16     # or set TEST_DATABASE_URL to a database you have
 That starts a throwaway cluster on a free port, runs the persistence and lease tests
 against it, and removes it on the way out, including on failure.
 
+The gateway suite derives each round's server seed from one deterministic chain indexed by the
+absolute round id, so a chain sized for a pool starting at round zero runs out on a pool that
+has already been through some rounds. That is invisible on a throwaway validator and it made
+the suite unusable against devnet, where the pool keeps the round ids it has used. The chain
+is now sized from where the pool actually is.
+
+A full run is expensive on devnet, and the cost is the stakes rather than the fees: each test
+funds its players from the authority and the money stays in the house. A clean run of the
+whole file spends roughly 1.4 SOL, so a pool that has to survive several runs needs funding
+each time, and the authority balance is worth watching.
+
 `./scripts/local-chain/devnet-e2e.sh` runs the gateway suite against devnet rather than a
 throwaway validator, and audits the money afterwards. This is for proving behaviour on the
 program that is actually deployed, not as a replacement for the local harness: the suite
