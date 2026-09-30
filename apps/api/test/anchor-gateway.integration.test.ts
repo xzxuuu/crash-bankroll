@@ -71,7 +71,7 @@ const chainDepth = async (): Promise<number> => {
   );
   const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
   const pool = await housePoolOf(program).fetch(housePool, "confirmed");
-  chainDepthCache = 16 + Number(pool.nextRoundId as bigint);
+  chainDepthCache = 16 + Number(pool.nextRoundId);
   return chainDepthCache;
 };
 
