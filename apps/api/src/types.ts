@@ -221,6 +221,10 @@ export interface ChainRoundState {
   readonly crashMultiplier?: number;
   readonly totalWagered: bigint;
   readonly totalPayout: bigint;
+  // How much of the wagered has already been paid out. Voiding computes the uncashed
+  // remainder as wagered less this, so a round that crashed with all of it cashed out has
+  // nothing left to lose and can be reclaimed rather than stranding the pool.
+  readonly totalCashedStaked?: bigint;
 }
 
 export interface ChainRoundCrash {

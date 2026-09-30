@@ -139,9 +139,13 @@ const reclaimWith = async (gateway: SolanaGateway): Promise<void> => {
     // and nothing to lose. Leaving it alone strands the pool instead, because a pool with a
     // live round cannot start another, and a test that failed part way through is exactly how
     // one gets left here.
+    // absent means the chain did not report it, which is not the same as all of it being paid
     const allCashedOut = round.totalCashedStaked === round.totalWagered;
     if (round.status !== "crashed" || !allCashedOut) {
-      console.warn(`round ${roundId} holds ${round.totalWagered - round.totalCashedStaked} uncashed and was left alone`);
+      const uncashed = round.totalCashedStaked === undefined
+        ? round.totalWagered
+        : round.totalWagered - round.totalCashedStaked;
+      console.warn(`round ${roundId} holds ${uncashed} uncashed and was left alone`);
       return;
     }
   }
