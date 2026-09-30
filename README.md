@@ -58,6 +58,14 @@ and a component test would need a renderer this project does not have. It refuse
 bankroll has been read: until then the form has nothing to refuse on, and turning a bet away
 because a message has not arrived yet is worse than the pause it is watching for.
 
+The withdrawal path had the same gap, in both directions. The program refuses a withdrawal
+into a paused pool and the client never asked, so a player signed into a refusal. It also
+refuses one whose derived amount is zero, and the client only compared the LP amount against
+the wallet balance, which a very small share of a large pool passes while the paid amount
+floors to nothing: real tokens, a real balance, and an invalid amount from the program. Both
+rules are checked now, in `lib/withdrawal-guard`, against the LP supply the bankroll already
+carries, which is the same supply the program uses for the amount it would pay.
+
 A bet is bounded twice by the program: net profit against a cap the program fixes, and gross
 payout against a ratio each pool sets. The client checked only the second, so a pool whose
 payout ratio had been widened above the first offered bets the program then refused with a

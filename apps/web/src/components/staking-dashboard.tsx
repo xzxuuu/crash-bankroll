@@ -10,6 +10,7 @@ import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { formatLamports, parseSolAmount } from "@/lib/amounts";
 import { useOnchainGateway, type WithdrawalStatus } from "@/lib/transaction-gateway";
 import { withdrawalMaturity } from "@/lib/withdrawal-maturity";
+import { withdrawalRefusal } from "@/lib/withdrawal-guard";
 
 const MAX_U64 = (1n << 64n) - 1n;
 type StakingActionState = "idle" | "pending" | "success" | "error";
@@ -137,12 +138,21 @@ export function StakingDashboard() {
       setMessage("LP balance is stale or unavailable. Refresh it before withdrawing.");
       return;
     }
-    if (withdrawLamports === null || withdrawLamports <= 0n || withdrawLamports > MAX_U64) {
-      setMessage("Enter a positive hSOL amount that fits an unsigned 64-bit integer.");
+    if (withdrawLamports === null || withdrawLamports > MAX_U64) {
+      setMessage("Enter an hSOL amount that fits an unsigned 64-bit integer.");
       return;
     }
-    if (withdrawLamports > onchain.lpTokenBalance) {
-      setMessage("Withdrawal amount exceeds the connected wallet LP balance.");
+    const refusal = withdrawalRefusal(bankroll, {
+      lpAmount: withdrawLamports,
+      lpBalance: onchain.lpTokenBalance,
+      lpSupply: bankroll.lpSupply,
+      ...(bankroll.unbondingSeconds === undefined
+        ? {}
+        : { unbondingSeconds: bankroll.unbondingSeconds }),
+      withdrawalQueued
+    });
+    if (refusal !== undefined) {
+      setMessage(refusal);
       return;
     }
     setWithdrawState("pending");
