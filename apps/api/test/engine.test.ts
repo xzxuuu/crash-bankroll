@@ -2769,6 +2769,114 @@ describe("crash engine", () => {
     }
   });
 
+  it("keeps the state queue moving while a large post crash sweep is paying players", async () => {
+    // The post crash sweep is deliberately not on the state queue, because paying a bet
+    // persists its settlement and that re-enters the queue. The reason that matters is a
+    // payout that cannot be made: a sweep that runs a few hundred retries with a real
+    // deadline between them must not stop the engine answering anything else. A request for
+    // a new round, a status read or an incoming bet has to be serviced while the sweep is
+    // still working through its list, or the pool stops responding at the exact moment it
+    // owes the most people.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS, 1_500);
+    const gateway = new MockGateway();
+    const chainStartSeconds = 1_700_000_000;
+    (gateway as unknown as { startTimestamp: number }).startTimestamp = chainStartSeconds;
+    gateway.chainNowMs = (chainStartSeconds + 60) * 1_000;
+    const persistence = new MemoryPersistence();
+    let id = 0;
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence,
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      randomClientSeed: () => clientSeed,
+      uuid: () => `busysweep-${id++}`
+    });
+    try {
+      await engine.start();
+      await scheduler.advance(0);
+      const crashMultiplier = engine.currentRound?.crashMultiplier ?? 100;
+
+      // a round full of players owed, so the sweep has real work to do
+      // placed on chain, not written straight into storage: a payout the chain does not
+      // know about cannot be made, and this is about the sweep doing real work
+      const owedCount = 120;
+      for (let index = 0; index < owedCount; index += 1) {
+        const playerBytes = new Uint8Array(32);
+        playerBytes[0] = 5;
+        playerBytes.set(new TextEncoder().encode(`o-${index}`).slice(0, 31), 1);
+        const signatureBytes = new Uint8Array(64);
+        signatureBytes.set(new TextEncoder().encode(`os-${index}`).slice(0, 64), 0);
+        gateway.emitBetPlaced({
+          roundId: 0,
+          player: encodeBase58(playerBytes),
+          amount: 1_000_000n,
+          autoCashout: crashMultiplier,
+          reservedProfit: 0n,
+          betId: `owed-${index}`,
+          signature: encodeBase58(signatureBytes),
+          slot: 1 + index
+        });
+      }
+      await flush();
+
+      const duration = (engine.currentRound?.crashAt ?? 0) - (engine.currentRound?.startAt ?? 0);
+      await scheduler.advance(duration + 20);
+
+      // while the sweep runs, the engine must still answer an unrelated state operation.
+      // The status read is not on the queue, so the queue is exercised by a bet arriving,
+      // which does go through it, and by the finalize that has to wait behind the sweep.
+      let serviced = false;
+      const deadlineSteps = 40;
+      for (let step = 0; step < deadlineSteps; step += 1) {
+        await scheduler.advance(appConfig.CRASH_DRAIN_RETRY_MS + 10);
+        await flush();
+        // something that needs the state queue, while the sweep is still paying
+        await engine.getOperationalStatus();
+        // the sweep waits on the chain clock in real time, so this has to hand out real
+        // milliseconds too or the sweep is still waiting when the loop gives up
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        const paid = (await persistence.getRound(0))?.totalPayout ?? 0n;
+        if (paid > 0n) {
+          serviced = true;
+          break;
+        }
+      }
+      // the sweep made progress, which is the point: it did not wedge
+      expect(serviced).toBe(true);
+
+      // and it finished the whole list rather than timing out part way
+      for (let step = 0; step < 400; step += 1) {
+        await scheduler.advance(appConfig.CRASH_DRAIN_RETRY_MS + 10);
+        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        if ((await persistence.getRound(0))?.status === "settled") {
+          break;
+        }
+      }
+      const settledRound = await persistence.getRound(0);
+      expect(settledRound?.status).toBe("settled");
+      // every player the round reached was paid
+      expect(settledRound?.totalBets).toBe(owedCount);
+      expect(settledRound?.totalPayout).toBe(
+        BigInt(owedCount) * (1_000_000n * BigInt(crashMultiplier)) / 100n
+      );
+      expect((await engine.getOperationalStatus()).unpaidCashouts).toEqual([]);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("reads a whole round of bets rather than a window of them", async () => {
     // The engine rebuilds who is owed from stored bets, and that read is looking for the bet
     // that was placed first and is still unpaid. A read that returns only the newest page

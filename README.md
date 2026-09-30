@@ -40,6 +40,13 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+The post crash sweep is covered by a test that gives it a round of a hundred and twenty
+players who are all owed, and requires the engine to keep answering status reads while the
+sweep works through them, then to settle the round having paid every one. The sweep runs off
+the state queue on purpose, because paying a bet persists its settlement and that re-enters
+the queue, so a sweep on the queue would wait on a task that cannot start until it returns.
+The test is checked against that mutation: moving the sweep onto the queue makes it fail.
+
 The crash math has property tests over a seeded generator, so a failure is reproducible from
 the seed in its name. These are the numbers a player's money is computed from, and the
 failures that matter in a curve live at the boundaries and in the rounding rather than at
