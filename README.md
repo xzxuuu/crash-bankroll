@@ -40,6 +40,16 @@ a cashout request for them is answered BET_NOT_FOUND for a bet that is on chain 
 unique index on `(round_id, player)` is the cheap way to ask the question that is actually
 being asked, and a settled bet is excluded so a paid one cannot be cashed out twice.
 
+The crash math has property tests over a seeded generator, so a failure is reproducible from
+the seed in its name. These are the numbers a player's money is computed from, and the
+failures that matter in a curve live at the boundaries and in the rounding rather than at
+any value a hand written example would pick. Each property was checked by mutating the
+source to break it: rounding a payout up instead of truncating fails the truncation
+property, and removing the plus one from the tick bound fails the bound property. A
+property that cannot fail is not covering anything, and the first version of the bound
+assertion passed with the plus one removed, which is why the value is now pinned directly
+rather than through a lower bound.
+
 The mock chain answers `getBetPlacedEvents`, so the recovery path is testable without a
 validator. A bet is on chain whether or not the engine saw the event, and a missed
 subscription message is an ordinary kind of loss rather than a fault, so the pre crash drain
