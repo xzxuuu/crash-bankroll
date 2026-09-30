@@ -279,6 +279,18 @@ brew install postgresql@16     # or set TEST_DATABASE_URL to a database you have
 That starts a throwaway cluster on a free port, runs the persistence and lease tests
 against it, and removes it on the way out, including on failure.
 
+`./scripts/local-chain/devnet-e2e.sh` runs the gateway suite against devnet rather than a
+throwaway validator, and audits the money afterwards. This is for proving behaviour on the
+program that is actually deployed, not as a replacement for the local harness: the suite
+assumes a clean chain and devnet accumulates, so state from earlier runs is still there.
+Everything it needs is in `.chain-work/`, including a private endpoint in `devnet-rpc.env` as
+`DEVNET_RPC_URL` for when the public one is rate limiting. `--audit-only` skips the suite and
+just reconciles the bankroll.
+
+The suite funds every player wallet out of the authority, so a dry authority fails part way
+through with a system program error that reads like nothing to do with money. The script
+checks the balance first and says so plainly rather than letting it happen.
+
 The chain harness builds the program with a one-second void grace, runs both chain phases
 on a throwaway validator, and restores the production program id on exit. It creates its own
 work directory (`.chain-work/`, gitignored) and its own test program id, so it needs no

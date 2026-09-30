@@ -3,6 +3,8 @@
 // right, so it should be checkable against the chain rather than only against a mock.
 //
 // usage: node devnet-audit.mjs <programId> <authorityKeypair.json>
+// DEVNET_RPC_URL for a private endpoint, DEVNET_DEPOSIT_LAMPORTS for what the pool was funded
+// with.
 import { readFileSync } from "node:fs";
 
 import { Connection, PublicKey } from "@solana/web3.js";
@@ -13,7 +15,13 @@ const { Program, AnchorProvider, Wallet } = anchor;
 const idl = JSON.parse(readFileSync("programs/crash-bankroll/idl/crash_bankroll.json", "utf8"));
 const programId = new PublicKey(process.argv[2]);
 const authority = JSON.parse(readFileSync(process.argv[3], "utf8"));
-const connection = new Connection("https://api.devnet.solana.com", "confirmed");
+// The shared public endpoint rate limits hard once a suite starts pulling transactions back,
+// so a private endpoint can be supplied in .chain-work/devnet-rpc.env as DEVNET_RPC_URL, which
+// is where the deploy scripts already look for one.
+const connection = new Connection(
+  process.env.DEVNET_RPC_URL ?? "https://api.devnet.solana.com",
+  "confirmed"
+);
 const program = new Program(
   { ...idl, address: programId },
   new AnchorProvider(connection, new Wallet(authority), { commitment: "confirmed" })
