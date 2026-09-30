@@ -346,6 +346,29 @@ chain has caught up or waits for a clock nobody is advancing. The sweep polls th
 bound function the program mirrors rather than inverting the curve, which is off by one
 at the boundary.
 
+### What is actually deployed
+
+Which binary is on a cluster is a question to answer from the chain, not from memory. The
+engine builds every transaction against the program instruction set, and the program refuses
+to act as any id other than the one it was compiled for, so a stale binary is a crash at the
+first write rather than a wrong number.
+
+`scripts/local-chain/devnet-verify-binary.mjs <programId> <local.so> [refA] [refB]` pulls the
+program bytes out of the program data account and compares them with a local build. Two local
+builds of the same source are byte identical, so a difference against a cluster is a real
+difference rather than build noise. The one case that is not a behavioural change is a
+reflowed source: rustfmt moves line numbers, and those are recorded in the binary, so a
+formatting commit changes a hundred and thirty odd bytes without changing the program. The
+script therefore also compares the source behind two references, and separates the code
+before the first `#[cfg(test)]` from the tests, because tests are compiled out of a deployed
+binary and cannot explain a byte difference.
+
+Run against devnet, the deployed program is byte identical to a build of `847c1cc`, the commit
+whose devnet run proved the late cashout path, and the program code in this tree is token
+identical to that commit. The later commits touched tests and formatting only. So the late
+cashout proof applies to the program in the tree, and that is now checkable rather than
+asserted.
+
 ## Devnet
 
 The current build is deployed to devnet and the post crash payout path has been run there
