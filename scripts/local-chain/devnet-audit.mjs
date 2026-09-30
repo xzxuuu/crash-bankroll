@@ -75,7 +75,19 @@ for (let roundId = 0; roundId < Number(pool.nextRoundId); roundId += 1) {
   // refuses to void a round with player funds in it. It blocks the pool until an operator
   // settles it, so it is worth saying out loud rather than leaving in the table.
   if (status === "crashed" && round.totalWagered > 0) {
-    notes.push("STRANDED: crashed holding wagers, the pool cannot move on");
+    // A crashed round whose stakes are all paid out holds nothing, so voiding it returns a
+    // zero remainder and costs no player anything. It still needs a revealed seed to be
+    // reclaimed, and that is the part an operator cannot derive from the chain.
+    // anchor hands back bigints and a strict comparison against a number is always false,
+    // which reads as "something is still owed" when nothing is
+    const nothingLeft =
+      round.totalCashedStaked !== undefined &&
+      BigInt(round.totalCashedStaked) === BigInt(round.totalWagered);
+    notes.push(
+      nothingLeft
+        ? "STRANDED but reclaimable: every stake is paid out, only a revealed seed is missing"
+        : `STRANDED: crashed holding ${round.totalWagered - round.totalCashedStaked} uncashed, the pool cannot move on`
+    );
   }
   if (status === "active" || status === "countdown") {
     notes.push("live round");
