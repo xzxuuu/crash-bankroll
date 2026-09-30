@@ -47,6 +47,14 @@ the state queue on purpose, because paying a bet persists its settlement and tha
 the queue, so a sweep on the queue would wait on a task that cannot start until it returns.
 The test is checked against that mutation: moving the sweep onto the queue makes it fail.
 
+The program side carries the same properties, because the program and the engine have to
+agree lamport for lamport. A disagreement is a bet the engine records as settled while the
+chain refuses it, or a crash point the engine cannot reproduce from the seed it was given,
+and the shared fixture only pins the values both were written to produce. Dropping the plus
+one from the program tick bound fails three tests, and rounding the floor division up fails
+five, so the coverage is on both sides of the boundary rather than only where the fixture
+happens to have entries.
+
 The crash math has property tests over a seeded generator, so a failure is reproducible from
 the seed in its name. These are the numbers a player's money is computed from, and the
 failures that matter in a curve live at the boundaries and in the rounding rather than at

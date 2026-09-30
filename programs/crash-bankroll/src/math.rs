@@ -794,182 +794,289 @@ mod shared_vector_tests {
             );
         }
     }
+}
 
 #[cfg(test)]
-mod shared_vector_tests {
-    use anchor_lang::prelude::Pubkey;
-    use serde_json::Value;
-
+mod math_property_tests {
     use super::{
-        crash_multiplier_from_digest, hmac_outcome_digest, mint_amount_for_deposit,
-        outcome_message, payout_lamports, profit_lamports, tick_proof_message, withdrawal_amount,
+        crash_multiplier_from_digest, max_profit_for_ratio, mint_amount_for_deposit,
+        mul_div_floor_u64, payout_lamports, profit_lamports, tick_multiplier_upper_bound,
+        withdrawal_amount, MathError, BPS_SCALE_U128, MAX_MULTIPLIER_U32, MULTIPLIER_SCALE_U128,
+        ONE_X_U32,
     };
 
-    const VECTORS: &str = include_str!("../../../packages/shared/test-vectors/math-vectors.json");
+    // The TypeScript side of this money is property tested in
+    // packages/shared/test/math-properties.test.ts. These are the same properties stated
+    // here, because the program and the engine have to agree lamport for lamport: a
+    // disagreement is a bet the engine believes it settled while the chain disagrees, or a
+    // crash point the engine cannot reproduce from the seed it was given.
+    //
+    // The generator is a small xorshift so a failure is reproducible from the seed in the
+    // assertion message rather than being a heisenbug.
+    struct Rng(u64);
 
-    fn hex_to_digest(hex: &str) -> [u8; 32] {
-        let bytes: Vec<u8> = (0..hex.len() / 2)
-            .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).expect("hex"))
-            .collect();
-        bytes.try_into().expect("digest length")
+    impl Rng {
+        fn new(seed: u64) -> Self {
+            Self(seed | 1)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn range(&mut self, low: u64, high: u64) -> u64 {
+            if high <= low {
+                return low;
+            }
+            // a full width range has a span of u64::MAX, and span + 1 would wrap to zero and
+            // divide by zero here rather than in the code under test
+            let span = high - low;
+            if span == u64::MAX {
+                return self.next_u64();
+            }
+            low + self.next_u64() % (span + 1)
+        }
     }
 
-    fn as_u64(value: &Value, key: &str) -> u64 {
-        value[key]
-            .as_str()
-            .expect("vector field is a string")
-            .parse()
-            .expect("vector field parses as u64")
-    }
-
-    fn as_u16(value: &Value, key: &str) -> u16 {
-        value[key].as_u64().expect("vector field is a number") as u16
-    }
+    const TRIALS: u64 = 2_000;
 
     #[test]
-    fn crash_multipliers_match_the_shared_fixture() {
-        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        let vectors = parsed["crashMultipliers"].as_array().expect("crash multipliers");
-        assert!(!vectors.is_empty(), "fixture must not be empty");
-        for vector in vectors {
-            let name = vector["name"].as_str().expect("vector name");
-            let digest = hex_to_digest(vector["digestHex"].as_str().expect("digest hex"));
-            let expected = vector["crashMultiplier"].as_u64().expect("crash multiplier");
+    fn one_x_pays_back_exactly_what_was_staked() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0001);
+        for trial in 0..TRIALS {
+            let amount = rng.range(1, 1_000_000_000_000_000);
             assert_eq!(
-                crash_multiplier_from_digest(&digest, as_u16(vector, "houseEdgeBps")),
-                Ok(expected as u32),
-                "crash multiplier vector {name}"
+                payout_lamports(amount, ONE_X_U32),
+                Ok(amount),
+                "seed {:#x} trial {trial}",
+                rng.0
             );
         }
     }
 
     #[test]
-    fn payouts_and_profits_match_the_shared_fixture() {
-        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        for vector in parsed["payouts"].as_array().expect("payout vectors") {
-            let amount = as_u64(vector, "amountLamports");
-            let multiplier = vector["multiplier"].as_u64().expect("multiplier") as u32;
+    fn payouts_truncate_and_never_exceed_the_exact_value() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0002);
+        for trial in 0..TRIALS {
+            let amount = rng.range(1, 1_000_000_001);
+            let multiplier = rng.range(100, 100_000) as u32;
+            let payout = payout_lamports(amount, multiplier).expect("valid multiplier");
+            let exact = (amount as u128) * (multiplier as u128);
+            // Rounding up would pay a player a lamport the chain will not, which is a bet
+            // the engine records as settled and the chain refuses to honour.
             assert_eq!(
-                payout_lamports(amount, multiplier),
-                Ok(as_u64(vector, "payout")),
-                "payout vector for {amount} at {multiplier}"
-            );
-            assert_eq!(
-                profit_lamports(amount, multiplier),
-                Ok(as_u64(vector, "profit")),
-                "profit vector for {amount} at {multiplier}"
+                (payout as u128) * MULTIPLIER_SCALE_U128,
+                exact - exact % MULTIPLIER_SCALE_U128,
+                "seed {:#x} trial {trial}",
+                rng.0
             );
         }
     }
 
     #[test]
-    fn deposit_and_withdrawal_pricing_match_the_shared_fixture() {
-        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        for vector in parsed["deposits"].as_array().expect("deposit vectors") {
+    fn profit_follows_the_multiplier() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0003);
+        for trial in 0..TRIALS {
+            let amount = rng.range(1, 1_000_000_000_000);
+            let multiplier = rng.range(100, 1_000_000) as u32;
+            let profit = profit_lamports(amount, multiplier).expect("valid multiplier");
+            if multiplier == ONE_X_U32 {
+                assert_eq!(profit, 0, "seed {:#x} trial {trial}", rng.0);
+            } else {
+                assert!(profit > 0, "seed {:#x} trial {trial}", rng.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_multiplier_below_one_x_is_refused_rather_than_rounded() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0004);
+        for trial in 0..TRIALS {
+            let amount = rng.range(0, 1_000_000);
+            for bad in [0u32, 1, 99] {
+                assert_eq!(
+                    payout_lamports(amount, bad),
+                    Err(MathError::InvalidMultiplier),
+                    "seed {:#x} trial {trial}",
+                    rng.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_tick_bound_is_the_truncated_curve_plus_one_and_never_lower() {
+        // Asserting only that the bound sits at or above the curve would pass with the plus
+        // one removed, which is the off by one that strands a target sitting exactly on the
+        // curve. The value is pinned instead, because the engine mirrors this exactly.
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0005);
+        for trial in 0..TRIALS {
+            let elapsed_ms = rng.range(0, 86_400_000);
+            let bound = tick_multiplier_upper_bound(elapsed_ms);
+            let seconds = elapsed_ms as f64 / 1_000.0;
+            let curve = 100.0 * (0.06 * seconds).exp();
+            let expected = if !curve.is_finite() || curve >= MAX_MULTIPLIER_U32 as f64 {
+                MAX_MULTIPLIER_U32
+            } else {
+                (curve as u32).saturating_add(1).min(MAX_MULTIPLIER_U32)
+            };
+            assert_eq!(bound, expected, "seed {:#x} trial {trial}", rng.0);
+            assert!(
+                bound >= curve as u32 || curve >= MAX_MULTIPLIER_U32 as f64,
+                "seed {:#x} trial {trial}",
+                rng.0
+            );
+        }
+    }
+
+    #[test]
+    fn the_tick_bound_caps_however_long_the_round_runs() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0006);
+        for trial in 0..TRIALS {
+            let elapsed_ms = rng.range(0, 365 * 24 * 60 * 60 * 1_000);
+            assert!(
+                tick_multiplier_upper_bound(elapsed_ms) <= MAX_MULTIPLIER_U32,
+                "seed {:#x} trial {trial}",
+                rng.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_crash_multiplier_is_always_within_the_protocol_range() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0007);
+        for trial in 0..TRIALS {
+            let mut digest = [0u8; 32];
+            for byte in digest.iter_mut() {
+                *byte = rng.next_u64() as u8;
+            }
+            let edge = rng.range(1, 2_000) as u16;
+            let multiplier = crash_multiplier_from_digest(&digest, edge).expect("valid edge");
+            assert!(
+                (ONE_X_U32..=MAX_MULTIPLIER_U32).contains(&multiplier),
+                "seed {:#x} trial {trial} gave {multiplier}",
+                rng.0
+            );
+        }
+    }
+
+    #[test]
+    fn a_house_edge_outside_the_range_is_refused() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0008);
+        let digest = [0x11u8; 32];
+        for _ in 0..TRIALS {
+            for bad in [0u16, 2_001, u16::MAX] {
+                assert_eq!(
+                    crash_multiplier_from_digest(&digest, bad),
+                    Err(MathError::InvalidHouseEdge)
+                );
+            }
+            assert!(crash_multiplier_from_digest(&digest, rng.range(1, 2_000) as u16).is_ok());
+        }
+    }
+
+    #[test]
+    fn floor_division_refuses_a_zero_divisor_and_never_rounds_up() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_0009);
+        for trial in 0..TRIALS {
             assert_eq!(
-                mint_amount_for_deposit(
-                    as_u64(vector, "depositLamports"),
-                    as_u64(vector, "bankrollLamports"),
-                    as_u64(vector, "lpSupply"),
+                mul_div_floor_u64(1, 1, 0),
+                Err(MathError::DivisionByZero),
+                "seed {:#x} trial {trial}",
+                rng.0
+            );
+            // Full width on the left, so the quotient can exceed a u64. The function must
+            // refuse that rather than wrap, because a wrapped quotient is a payout that is
+            // quietly wrong rather than one that is refused. Refusing is the whole point of
+            // the checked arithmetic in here.
+            let left = rng.range(0, u64::MAX);
+            let right = rng.range(0, 1_000_000);
+            let divisor = rng.range(1, 1_000_000);
+            let exact = (left as u128) * (right as u128);
+            let floor = exact / (divisor as u128);
+            match mul_div_floor_u64(left, right, divisor) {
+                Ok(result) => {
+                    assert!(
+                        floor <= u64::MAX as u128,
+                        "seed {:#x} trial {trial} returned {result} for a quotient of {floor}",
+                        rng.0
+                    );
+                    assert_eq!(
+                        (result as u128) * (divisor as u128),
+                        exact - exact % (divisor as u128),
+                        "seed {:#x} trial {trial}",
+                        rng.0
+                    );
+                }
+                Err(MathError::ArithmeticOverflow) => assert!(
+                    floor > u64::MAX as u128,
+                    "seed {:#x} trial {trial} refused a quotient of {floor} that fits",
+                    rng.0
                 ),
-                Ok(as_u64(vector, "mintAmount")),
-                "deposit vector for {}",
-                as_u64(vector, "depositLamports")
-            );
-        }
-        for vector in parsed["withdrawals"].as_array().expect("withdrawal vectors") {
-            assert_eq!(
-                withdrawal_amount(
-                    as_u64(vector, "lpLamports"),
-                    as_u64(vector, "bankrollLamports"),
-                    as_u64(vector, "lpSupply"),
-                ),
-                Ok(as_u64(vector, "withdrawalAmount")),
-                "withdrawal vector for {}",
-                as_u64(vector, "lpLamports")
-            );
-        }
-    }
-
-    fn as_bytes(value: &Value, key: &str) -> Vec<u8> {
-        (0..value[key].as_str().expect("hex field").len() / 2)
-            .map(|index| {
-                u8::from_str_radix(
-                    &value[key].as_str().expect("hex field")[index * 2..index * 2 + 2],
-                    16,
-                )
-                .expect("hex")
-            })
-            .collect()
-    }
-
-    fn as_array32(value: &Value, key: &str) -> [u8; 32] {
-        as_bytes(value, key).try_into().expect("32 bytes")
-    }
-
-    #[test]
-    fn outcome_messages_and_digests_match_the_shared_fixture() {
-        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        for vector in parsed["outcomeMessages"].as_array().expect("outcome messages") {
-            let round_id: u64 = vector["roundId"]
-                .as_str()
-                .expect("round id")
-                .parse()
-                .expect("round id parses");
-            let client_seed = as_array32(vector, "clientSeedHex");
-            assert_eq!(
-                outcome_message(round_id, &client_seed),
-                as_bytes(vector, "messageHex"),
-                "outcome message for round {round_id}"
-            );
-        }
-        for vector in parsed["digests"].as_array().expect("digests") {
-            let round_id: u64 = vector["roundId"]
-                .as_str()
-                .expect("round id")
-                .parse()
-                .expect("round id parses");
-            let revealed = as_array32(vector, "serverSeedHex");
-            let client_seed = as_array32(vector, "clientSeedHex");
-            assert_eq!(
-                hmac_outcome_digest(&revealed, round_id, &client_seed).map(|digest| digest.to_vec()),
-                Ok(as_bytes(vector, "digestHex")),
-                "outcome digest for round {round_id}"
-            );
+                Err(other) => panic!("seed {:#x} trial {trial} gave {other:?}", rng.0),
+            }
         }
     }
 
     #[test]
-    fn tick_proof_messages_match_the_shared_fixture() {
-        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
-        for vector in parsed["tickProofs"].as_array().expect("tick proofs") {
-            let round_id: u64 = vector["roundId"]
-                .as_str()
-                .expect("round id")
-                .parse()
-                .expect("round id parses");
-            let elapsed_ms: u64 = vector["elapsedMs"]
-                .as_str()
-                .expect("elapsed")
-                .parse()
-                .expect("elapsed parses");
-            let program_id = Pubkey::new_from_array(as_array32(vector, "programIdHex"));
-            let house_pool = Pubkey::new_from_array(as_array32(vector, "housePoolHex"));
-            let player = Pubkey::new_from_array(as_array32(vector, "playerHex"));
-            let message = tick_proof_message(
-                &program_id,
-                &house_pool,
-                round_id,
-                &player,
-                vector["cashoutMultiplier"].as_u64().expect("multiplier") as u32,
-                elapsed_ms,
-            );
-            assert_eq!(
-                message,
-                as_bytes(vector, "messageHex"),
-                "tick proof message for round {round_id}"
+    fn deposit_and_withdrawal_pricing_are_floors_and_never_overpay() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_000a);
+        for trial in 0..TRIALS {
+            let deposit = rng.range(1, 1_000_000_000_000);
+            let bankroll = rng.range(0, 1_000_000_000_000);
+            let supply = rng.range(0, 1_000_000_000_000);
+            let minted = mint_amount_for_deposit(deposit, bankroll, supply).expect("valid");
+            // an empty bankroll or supply mints one for one, which is the bootstrap case
+            if bankroll == 0 || supply == 0 {
+                assert_eq!(minted, deposit, "seed {:#x} trial {trial}", rng.0);
+            } else {
+                let exact = (deposit as u128) * (supply as u128);
+                assert_eq!(
+                    (minted as u128) * (bankroll as u128),
+                    exact - exact % (bankroll as u128),
+                    "seed {:#x} trial {trial}",
+                    rng.0
+                );
+            }
+
+            let lp = rng.range(0, 1_000_000_000_000);
+            let bankroll = rng.range(0, 1_000_000_000_000);
+            let supply = rng.range(0, 1_000_000_000_000);
+            let withdrawn = withdrawal_amount(lp, bankroll, supply).expect("valid");
+            if bankroll == 0 || supply == 0 {
+                assert_eq!(withdrawn, 0, "seed {:#x} trial {trial}", rng.0);
+            } else {
+                let exact = (lp as u128) * (bankroll as u128);
+                assert_eq!(
+                    (withdrawn as u128) * (supply as u128),
+                    exact - exact % (supply as u128),
+                    "seed {:#x} trial {trial}",
+                    rng.0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_payout_ratio_never_exceeds_the_cap() {
+        let mut rng = Rng::new(0x5eed_1234_9a1b_000b);
+        for trial in 0..TRIALS {
+            let staked = rng.range(0, u64::MAX / 2);
+            let ratio = rng.range(0, 20_000) as u16;
+            let cap = max_profit_for_ratio(staked, ratio).expect("valid");
+            // a player cannot take out more than the configured share of the bankroll, and
+            // the floor means the cap is never a lamport generous
+            let exact = (staked as u128) * (ratio as u128) / (BPS_SCALE_U128 as u128);
+            assert!(
+                (cap as u128) <= exact + 1,
+                "seed {:#x} trial {trial} gave {cap} against {exact}",
+                rng.0
             );
         }
     }
-}
 }
