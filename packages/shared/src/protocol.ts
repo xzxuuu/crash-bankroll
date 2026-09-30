@@ -32,6 +32,15 @@ export interface TickState {
   readonly totalWagered: bigint;
 }
 
+/**
+ * The program's cap on a single bet's net profit, in basis points.
+ *
+ * A mirror of the program's own constant, kept honest by the shared test vectors, which the
+ * program is also tested against. A client that checks the wrong one of the two caps the
+ * program enforces offers bets the program will refuse.
+ */
+export const MAX_NET_PROFIT_BPS = 100;
+
 export interface BankrollState {
   readonly totalSolStaked: bigint;
   readonly lpSupply: bigint;
@@ -41,6 +50,10 @@ export interface BankrollState {
   readonly queuedWithdrawals: bigint;
   readonly paused: boolean;
   readonly maxPayoutRatioBps?: number;
+  // The program's own cap on a single bet's net profit. The program enforces both this and
+  // the gross payout ratio, and a client that checks only one offers bets the program refuses.
+  // The value is pinned to the shared test vectors so the two cannot drift.
+  readonly maxNetProfitBps?: number;
   readonly unbondingSeconds?: number;
 }
 

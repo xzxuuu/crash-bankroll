@@ -49,6 +49,14 @@ and a component test would need a renderer this project does not have. It refuse
 bankroll has been read: until then the form has nothing to refuse on, and turning a bet away
 because a message has not arrived yet is worse than the pause it is watching for.
 
+A bet is bounded twice by the program: net profit against a cap the program fixes, and gross
+payout against a ratio each pool sets. The client checked only the second, so a pool whose
+payout ratio had been widened above the first offered bets the program then refused with a
+reserve violation, which the player found out from the chain rather than from the form. Both are
+checked now, and the program's constant is published from the shared test vectors and asserted
+by the program itself, because two copies of a cap that has to agree drift, and this one
+would drift silently.
+
 The post crash sweep is covered by a test that gives it a round of a hundred and twenty
 players who are all owed, and requires the engine to keep answering status reads while the
 sweep works through them, then to settle the round having paid every one. The sweep runs off

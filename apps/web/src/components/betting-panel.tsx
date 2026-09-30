@@ -11,7 +11,7 @@ import {
 import type { PublicKey } from "@solana/web3.js";
 import { formatLamports, parseMultiplier, parseSolAmount } from "@/lib/amounts";
 import type { MutationReceipt, OnchainGateway } from "@/lib/transaction-gateway";
-import { POOL_PAUSED_MESSAGE, poolAcceptsBets } from "@/lib/bet-guard";
+import { POOL_PAUSED_MESSAGE, houseCanCoverBet, poolAcceptsBets } from "@/lib/bet-guard";
 
 const MAX_U64 = (1n << 64n) - 1n;
 
@@ -108,12 +108,9 @@ export function BettingPanel({
       setFormError("The requested payout exceeds the unsigned 64-bit limit.");
       return;
     }
-    const maxPayoutRatioBps = bankroll?.maxPayoutRatioBps;
-    if (
-      maxPayoutRatioBps !== undefined &&
-      projectedPayout * 10_000n > bankroll!.totalSolStaked * BigInt(maxPayoutRatioBps)
-    ) {
-      setFormError("The house cannot cover this payout at the current bankroll size.");
+    const cover = houseCanCoverBet({ bankroll, amountLamports, projectedPayout });
+    if (!cover.ok) {
+      setFormError(cover.reason);
       return;
     }
     if (!poolAcceptsBets(bankroll)) {

@@ -14,6 +14,7 @@ import {
   withdrawalAmount
 } from "../src/math.js";
 import { tickProofMessage } from "../src/domain.js";
+import { MAX_NET_PROFIT_BPS } from "../src/protocol.js";
 
 interface CrashMultiplierVector {
   readonly name: string;
@@ -87,6 +88,16 @@ const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors;
 const fromHex = (hex: string): Uint8Array => Uint8Array.from(Buffer.from(hex, "hex"));
 
 describe("shared math vectors", () => {
+  it("pins the risk limit the client mirrors", () => {
+    // The program refuses a bet whose net profit is above this, and the client checks the
+    // same number before signing. Two copies of a constant drift; one read from the fixture
+    // the program is also tested against cannot.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly riskLimits: { readonly maxNetProfitBps: number };
+    };
+    expect(parsed.riskLimits.maxNetProfitBps).toBe(MAX_NET_PROFIT_BPS);
+  });
+
   it("is the fixture the on-chain program is tested against", () => {
     expect(vectors.version).toBe(1);
     expect(vectors.crashMultipliers.length).toBeGreaterThan(0);

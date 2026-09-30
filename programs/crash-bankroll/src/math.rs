@@ -796,6 +796,9 @@ mod shared_vector_tests {
 
 #[cfg(test)]
 mod math_property_tests {
+    const VECTORS: &str =
+        include_str!("../../../packages/shared/test-vectors/math-vectors.json");
+
     use super::{
         crash_multiplier_from_digest, max_profit_for_ratio, mint_amount_for_deposit,
         mul_div_floor_u64, payout_lamports, profit_lamports, tick_multiplier_upper_bound,
@@ -842,6 +845,19 @@ mod math_property_tests {
     }
 
     const TRIALS: u64 = 2_000;
+
+    #[test]
+    fn the_net_profit_cap_matches_the_shared_fixture() {
+        // The client mirrors this cap when it checks a bet before signing. If the two drift,
+        // a player fills the form, signs, and has the program refuse the bet, so the value is
+        // pinned to the fixture both sides read rather than restated here.
+        let parsed: serde_json::Value =
+            serde_json::from_str(VECTORS).expect("shared math vectors parse");
+        let expected = parsed["riskLimits"]["maxNetProfitBps"]
+            .as_u64()
+            .expect("maxNetProfitBps is a number");
+        assert_eq!(u64::from(crate::state::MAX_NET_PROFIT_BPS), expected);
+    }
 
     #[test]
     fn one_x_pays_back_exactly_what_was_staked() {
