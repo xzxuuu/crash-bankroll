@@ -49,6 +49,13 @@ A client that copied the program's list literally would close the form during th
 refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
 `waiting` on chain, and `active` is `active`.
 
+Four of the program's error variants are declared but raised nowhere. They are kept, because
+removing one renumbers every variant after it and an error code a client decodes by number is a
+public interface whether or not this repository decodes one. What is not kept is the ambiguity:
+a test now walks the enum and fails on any variant that is neither raised somewhere nor listed
+as reserved on purpose, so a name added without a matching raise cannot slip in. It is verified
+by adding an unwired variant and watching it fail.
+
 The same rule was missing in three places before it was missing in one, which is the whole
 argument for checking the pattern rather than the site. `lib/program-rules.test.ts` is the
 answer to that: it walks every rule the program refuses a transaction for and asserts the
