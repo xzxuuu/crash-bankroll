@@ -1,5 +1,0 @@
-DEVNET_DEPLOY_KEYPAIR=.chain-work/devnet-deploy-keypair.json
-DEVNET_HOUSE_POOL=4cFcas4Eaf56TqdyAJyVouUzXJKzsr8UBc45zP9Hewdq
-DEVNET_LP_MINT=DjDgNhKKokaRmRaa3U73txMzFWC8hxWeCoL1nQsaqTTW
-DEVNET_PROGRAM_ID=1CKxas1dTkWjt28fdvzdePb2Sv6AD5aya8RpphKFo1h
-DEVNET_TICK_KEYPAIR=.chain-work/devnet-tick-signer.json
