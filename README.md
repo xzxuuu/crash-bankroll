@@ -49,6 +49,13 @@ A client that copied the program's list literally would close the form during th
 refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
 `waiting` on chain, and `active` is `active`.
 
+The engine lease is tested through a mocked client, and the branch that matters is the one that
+reports the lock lost: a lease whose holder cannot tell is worse than no lease, because the
+operator sees a healthy engine while two of them settle the same rounds. Making that check
+always answer true fails the tests, which is the only reason to believe it works. It also pins
+the keepalive, since the lock lives on the session and a connection reaped for idleness hands
+the lease to whoever asks next.
+
 The production replay protection covers its claim path directly, because one property of one call
 carries the whole guarantee: the claim has to be a single atomic set-if-absent with an expiry, and
 dropping the `NX` would let two requests with the same nonce both believe they were first while
