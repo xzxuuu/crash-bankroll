@@ -147,6 +147,12 @@ export function StakingDashboard() {
       setMessage("Enter an hSOL amount that fits an unsigned 64-bit integer.");
       return;
     }
+    if (bankroll === null) {
+      // Every other input is guarded, and this one was not, so a withdraw clicked while the
+      // account was still loading dereferenced null and threw instead of explaining itself.
+      setMessage("Bankroll is stale or unavailable. Refresh it before withdrawing.");
+      return;
+    }
     const refusal = withdrawalRefusal(bankroll, {
       lpAmount: withdrawLamports,
       lpBalance: onchain.lpTokenBalance,
