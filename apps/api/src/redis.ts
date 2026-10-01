@@ -6,6 +6,11 @@ export interface RedisReplayOptions {
   readonly url: string;
   readonly keyPrefix?: string;
   readonly connectTimeoutMs?: number;
+  /**
+   * Whether to keep replay protection in this process when redis is unreachable.
+   *
+   * Only correct for a single instance. Opt in deliberately.
+   */
   readonly allowMemoryFallback?: boolean;
   readonly logger?: {
     warn(payload: unknown, message?: string): void;
@@ -27,7 +32,12 @@ export class RedisReplayProtection implements ReplayProtection {
     this.url = options.url;
     this.keyPrefix = options.keyPrefix ?? "crash:";
     this.connectTimeoutMs = options.connectTimeoutMs ?? 250;
-    this.allowMemoryFallback = options.allowMemoryFallback ?? true;
+    // Failing closed is the default, because the fallback is only correct for one process.
+    // A per process set of used nonces stops a replay on the instance that saw it and not on
+    // any other, so turning a redis outage into a silent guarantee is worse than refusing the
+    // request. Production already passed false here; making it the default means a future
+    // caller gets the safe behaviour without having to know the fallback is unsafe at scale.
+    this.allowMemoryFallback = options.allowMemoryFallback ?? false;
     this.logger = options.logger;
   }
 

@@ -49,6 +49,14 @@ A client that copied the program's list literally would close the form during th
 refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
 `waiting` on chain, and `active` is `active`.
 
+The production replay protection has no test at all, and reading it turned up a default worth
+changing. When redis is unreachable it can fall back to keeping used nonces in process, which is
+correct for one instance and wrong for two: a per process set stops a replay on the instance
+that saw it and not on any other. Production already passed the flag to refuse that fallback,
+so nothing was wrong in production, but the class defaulted the other way and only one call site
+got it right. The default is now to fail closed, so a future caller gets the safe behaviour
+without having to know that the fallback is unsafe at scale.
+
 Four of the program's error variants are declared but raised nowhere. They are kept, because
 removing one renumbers every variant after it and an error code a client decodes by number is a
 public interface whether or not this repository decodes one. What is not kept is the ambiguity:
