@@ -49,7 +49,15 @@ A client that copied the program's list literally would close the form during th
 refuse bets the program would have taken. `waiting` and `countdown` on the client side are both
 `waiting` on chain, and `active` is `active`.
 
-The production replay protection has no test at all, and reading it turned up a default worth
+The production replay protection covers its claim path directly, because one property of one call
+carries the whole guarantee: the claim has to be a single atomic set-if-absent with an expiry, and
+dropping the `NX` would let two requests with the same nonce both believe they were first while
+every other test stayed green. The in process fallback is pinned too, including the part that
+is a hazard rather than a feature: a claim that went through redis is invisible to the fallback,
+so the same nonce can be taken again once redis goes away. That is written down as the reason the
+fallback is opt in, rather than asserted away.
+
+The production replay protection had no test at all, and reading it turned up a default worth
 changing. When redis is unreachable it can fall back to keeping used nonces in process, which is
 correct for one instance and wrong for two: a per process set stops a replay on the instance
 that saw it and not on any other. Production already passed the flag to refuse that fallback,
