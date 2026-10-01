@@ -30,6 +30,29 @@ RPC_URL=${DEVNET_RPC_URL:-https://api.devnet.solana.com}
 PROGRAM_ID=$(sed -n 's/^DEVNET_PROGRAM_ID=//p' "$T/devnet-state.env")
 HOUSE_POOL=$(sed -n 's/^DEVNET_HOUSE_POOL=//p' "$T/devnet-state.env")
 LP_MINT=$(sed -n 's/^DEVNET_LP_MINT=//p' "$T/devnet-state.env")
+
+# Each value is read with sed and used unquoted, so a state file holding the same key twice
+# hands the rest of the script a two line address. That surfaced as a base58 error from the
+# audit, and, worse, as a vitest run that skipped every test and still reported success. One
+# address per key is not a style rule here, it is the difference between a skipped suite and a
+# real one, so it is checked rather than assumed.
+state_value() {
+  local key=$1 value
+  value=$(sed -n "s/^${key}=//p" "$T/devnet-state.env")
+  if [[ $(printf '%s\n' "$value" | grep -c .) -ne 1 ]]; then
+    echo "$key must appear exactly once with a value in $T/devnet-state.env, found:" >&2
+    printf '  %s\n' "$value" >&2
+    exit 1
+  fi
+  printf '%s' "$value"
+}
+for key in DEVNET_PROGRAM_ID DEVNET_HOUSE_POOL DEVNET_LP_MINT; do
+  value=$(state_value "$key")
+  if [[ ! "$value" =~ ^[1-9A-HJ-NP-Za-km-z]{32,44}$ ]]; then
+    echo "$key is not a base58 address: $value" >&2
+    exit 1
+  fi
+done
 AUTHORITY=$T/devnet-deploy-keypair.json
 TICK=$T/devnet-tick-signer.json
 
