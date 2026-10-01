@@ -14,6 +14,16 @@ interface SocketWindow {
   saturated: number;
 }
 
+const MAX_MESSAGE_BYTES = 64 * 1024;
+
+// Length in characters is not the limit that matters, because character count and bytes on the
+// wire differ by up to three times and only bytes are what a socket costs. Counting characters
+// let a client put three times the intended load on the server by writing in any language that
+// encodes above one byte, so this measures what actually arrives.
+export function fitsMessageBudget(raw: string): boolean {
+  return Buffer.byteLength(raw, "utf8") <= MAX_MESSAGE_BYTES;
+}
+
 export class WebSocketHub {
   private readonly clients = new Set<WebSocket>();
   private readonly windows = new Map<WebSocket, SocketWindow>();
@@ -71,7 +81,7 @@ export class WebSocketHub {
   }
 
   private async handleMessage(socket: WebSocket, raw: string): Promise<void> {
-    if (raw.length > 64 * 1024) {
+    if (!fitsMessageBudget(raw)) {
       this.sendError(socket, "MESSAGE_TOO_LARGE", "Message is too large");
       return;
     }

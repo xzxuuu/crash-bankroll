@@ -56,6 +56,11 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+The socket size limit counts bytes, and the test that pins it fails if it counts characters
+instead. That limit is the only thing between a client and the engine's memory, and characters
+are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
+let a client send three times the intended load in any language that is not Latin.
+
 The production replay protection covers its claim path directly, because one property of one call
 carries the whole guarantee: the claim has to be a single atomic set-if-absent with an expiry, and
 dropping the `NX` would let two requests with the same nonce both believe they were first while
