@@ -75,18 +75,20 @@ for (let roundId = 0; roundId < Number(pool.nextRoundId); roundId += 1) {
   // refuses to void a round with player funds in it. It blocks the pool until an operator
   // settles it, so it is worth saying out loud rather than leaving in the table.
   if (status === "crashed" && round.totalWagered > 0) {
-    // A crashed round whose stakes are all paid out holds nothing, so voiding it returns a
-    // zero remainder and costs no player anything. It still needs a revealed seed to be
-    // reclaimed, and that is the part an operator cannot derive from the chain.
-    // anchor hands back bigints and a strict comparison against a number is always false,
-    // which reads as "something is still owed" when nothing is
+    // A crashed round that took wagers cannot be voided at all. The no grace void path is
+    // gated on total wagered being zero outright, and that gate is not about money at risk: a
+    // void returns wagered less cashed, so voiding a round whose payouts already went out
+    // would be a second settlement. Finalizing is the only thing that closes one, so a
+    // stranded round is finalized by an operator holding the revealed seed, never voided.
+    // anchor hands back bigints, and a strict comparison against a number is always false,
+    // which would read as "something is still owed" when nothing is
     const nothingLeft =
       round.totalCashedStaked !== undefined &&
       BigInt(round.totalCashedStaked) === BigInt(round.totalWagered);
     notes.push(
       nothingLeft
-        ? "STRANDED but reclaimable: every stake is paid out, only a revealed seed is missing"
-        : `STRANDED: crashed holding ${round.totalWagered - round.totalCashedStaked} uncashed, the pool cannot move on`
+        ? "STRANDED: crashed holding wagers, so only finalizing closes it. Every stake is paid out, so finalizing pays nothing further; it needs the revealed seed"
+        : `STRANDED: crashed holding ${round.totalWagered - round.totalCashedStaked} uncashed, and only finalizing closes it`
     );
   }
   if (status === "active" || status === "countdown") {
