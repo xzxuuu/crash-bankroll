@@ -796,8 +796,7 @@ mod shared_vector_tests {
 
 #[cfg(test)]
 mod math_property_tests {
-    const VECTORS: &str =
-        include_str!("../../../packages/shared/test-vectors/math-vectors.json");
+    const VECTORS: &str = include_str!("../../../packages/shared/test-vectors/math-vectors.json");
 
     use super::{
         crash_multiplier_from_digest, max_profit_for_ratio, mint_amount_for_deposit,
