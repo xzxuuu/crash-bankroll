@@ -18,7 +18,7 @@ import {
 import { AnchorProvider, BN, Program, Wallet, type Idl } from "@coral-xyz/anchor";
 import { createHash } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 
 import { loadConfig } from "../src/config.js";
 import { createSmallSeedChain } from "../src/seed-chain.js";
@@ -86,6 +86,9 @@ const chainDepth = async (): Promise<number> => {
 // spent more SOL handing out test money than the pool ever held. The counter is here so the
 // cost of a run is a measurement rather than something inferred from a drained balance.
 let fundingSpent = 0;
+// Printed at the end of the run, because a counter nothing reads is not a measurement. The
+// point is that the cost of a suite run is something you can see, rather than something you
+// infer later from a devnet wallet that came back empty and a guess about where it went.
 export const fundingSpentLamports = (): number => fundingSpent;
 const fund = async (
   connection: Connection,
@@ -107,6 +110,12 @@ const fund = async (
   await confirmSignature(connection, signature);
   fundingSpent += topUp;
 };
+
+afterAll(() => {
+  if (fundingSpent > 0) {
+    console.log(`[chain e2e] funded test accounts with ${fundingSpent / 1e9} SOL`);
+  }
+});
 
 const testServerSeed = (roundId: number, depth: number): Uint8Array => {
   let seed: Uint8Array = seedChainTerminal();
