@@ -83,6 +83,25 @@ if (existingAuthorityTick !== undefined && !alreadyInitialised) {
   );
   process.exit(1);
 }
+// Checked before anything is sent rather than after, and on the rerun path as well as the
+// first one. The seed below defaults to 100 SOL, and a wallet that can afford a deploy but not a
+// rich test seed used to find that out as "custom program error: 0x1" from the system program,
+// which reads like the protocol rejected the transaction. It did not: the transfer was simply
+// more than the wallet held. This sat below the already initialised branch until a rerun
+// against an existing pool proved it, which is the same one path tested as the whole story.
+const depositLamports = Number(process.env.E2E_POOL_DEPOSIT_LAMPORTS ?? 50_000_000_000);
+const requiredLamports =
+  (alreadyInitialised ? 0 : Number(process.env.E2E_POOL_FUNDING_LAMPORTS ?? 100_000_000_000)) +
+  depositLamports +
+  10_000_000;
+const affordable = await connection.getBalance(authority.publicKey, "confirmed");
+if (affordable < requiredLamports) {
+  console.error(
+    `the authority holds ${affordable / 1e9} SOL but this needs ${requiredLamports / 1e9} SOL;` +
+      " lower E2E_POOL_FUNDING_LAMPORTS or E2E_POOL_DEPOSIT_LAMPORTS"
+  );
+  process.exit(1);
+}
 if (alreadyInitialised) {
   console.log("POOL_ALREADY_INITIALISED=1");
   console.log(`CHAIN_E2E_HOUSE_POOL=${housePool.toBase58()}`);
@@ -143,19 +162,6 @@ if (poolAlreadyExists) {
 // wallet that can afford a deploy but not a rich test seed used to find that out as
 // "custom program error: 0x1" from the system program, which reads like the protocol rejected
 // the transaction. It did not: the transfer was simply more than the wallet held.
-const requiredLamports =
-  Number(process.env.E2E_POOL_FUNDING_LAMPORTS ?? 100_000_000_000) +
-  Number(process.env.E2E_POOL_DEPOSIT_LAMPORTS ?? 50_000_000_000) +
-  10_000_000;
-const affordable = await connection.getBalance(authority.publicKey, "confirmed");
-if (affordable < requiredLamports) {
-  console.error(
-    `the authority holds ${affordable / 1e9} SOL but this needs ${requiredLamports / 1e9} SOL;` +
-      " lower E2E_POOL_FUNDING_LAMPORTS or E2E_POOL_DEPOSIT_LAMPORTS"
-  );
-  process.exit(1);
-}
-
 // the deploy authority can deposit directly, which avoids an extra funding round trip
 const player =
   process.env.E2E_DEPOSIT_AS_AUTHORITY === "1"
