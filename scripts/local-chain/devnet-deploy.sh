@@ -94,6 +94,21 @@ E2E_DEPOSIT_AS_AUTHORITY=1 \
 E2E_POOL_DEPOSIT_LAMPORTS=100000000 \
   node $REPO/init-pool.local.mjs > $T/devnet-pool.env
 rm -f $REPO/init-pool.local.mjs
+
+# The runner reads its configuration out of the state file, and until now nothing wrote it: it
+# was maintained by hand, which is how it came to hold a program id from a previous deployment
+# alongside the current one. A duplicated key there does not fail loudly, it silently skips the
+# whole suite and still reports success, which is the worst failure this harness has. Written
+# whole, from the values this script actually used, so it cannot drift from the deployment.
+{
+  echo "DEVNET_PROGRAM_ID=$PROGRAM_PUB"
+  echo "DEVNET_HOUSE_POOL=$(sed -n 's/^CHAIN_E2E_HOUSE_POOL=//p' $T/devnet-pool.env)"
+  echo "DEVNET_LP_MINT=$(sed -n 's/^CHAIN_E2E_LP_MINT=//p' $T/devnet-pool.env)"
+  echo "DEVNET_DEPLOY_KEYPAIR=$DEPLOY_KEYPAIR"
+  echo "DEVNET_TICK_KEYPAIR=$TICK_KEYPAIR"
+  echo "DEVNET_DEPOSIT_LAMPORTS=100000000"
+} > "$T/devnet-state.env"
+echo "wrote $T/devnet-state.env"
 cat $T/devnet-pool.env
 
 HOUSE_POOL=$(sed -n 's/CHAIN_E2E_HOUSE_POOL=//p' $T/devnet-pool.env)

@@ -56,6 +56,12 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+The devnet state file is written whole by the deploy script, from the values that deployment
+actually used. It used to be read by the runner and written by nobody, so it was maintained by
+hand and accumulated keys from deployments that had been superseded. That is not a cosmetic
+problem: a duplicated key there does not fail loudly, it skips the entire suite and still reports
+success, which is how several devnet runs quietly tested nothing at all.
+
 The devnet audit refuses to reconcile the pool against a guessed deposit total, since a wrong
 guess reads as the protocol losing money. That makes the total an input to a run rather than a
 detail of the audit, so the state file records it and the runner checks it before starting: a
