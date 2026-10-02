@@ -99,6 +99,19 @@ case "$BALANCE" in
     ;;
 esac
 
+# Against the measured cost of a run, not against zero. The suite funds every player wallet out
+# of the authority and a full local run was measured at 3.3 SOL, so an authority holding 2 SOL
+# starts happily and then fails part way through with a system program error on whichever test
+# happened to need the transfer, which reads as a protocol fault rather than as a dry wallet.
+# Roughly a sixth is left for transaction fees on top.
+NEEDED=4
+if [[ "$(awk -v have="$BALANCE" -v need="$NEEDED" 'BEGIN{print (have < need) ? 1 : 0}')" == "1" ]]; then
+  echo "the authority holds ${BALANCE} SOL and a full run has been measured at 3.3 SOL of" >&2
+  echo "player funding before fees, so this will run out part way through" >&2
+  echo "  top up to at least ${NEEDED} SOL, or run with --audit-only" >&2
+  exit 1
+fi
+
 CHAIN_E2E=1 \
 CHAIN_E2E_RPC=$RPC_URL \
 CHAIN_E2E_PROGRAM_ID=$PROGRAM_ID \
