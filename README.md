@@ -56,6 +56,15 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+Reclaiming the rent from a deployed program is possible but strictly ordered, so
+`devnet-close-program.sh` prints the plan and does nothing unless told `--confirm`: empty the
+code, close the ProgramData account, which is only legal once empty, then close the Program
+account. Almost all of a deploy's cost is in ProgramData, since rent-exempt minimum scales
+with program size, and the failure mode is a program that is empty and therefore dead rather
+than an error, so the order and the confirmation are the point. It refuses any cluster that
+does not look like devnet. Pool sol does not come back this way; it leaves through the
+program's own withdrawal, which respects the unbonding period.
+
 The devnet pool script refuses to run without an explicit tick signer, and says so plainly if
 the pool it finds was created under a different one. Both exist because it used to generate a
 throwaway keypair and let the program store it as the tick authority: the key signs every
