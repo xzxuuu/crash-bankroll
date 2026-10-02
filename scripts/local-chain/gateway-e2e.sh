@@ -3,6 +3,7 @@ set -uo pipefail
 export PATH="$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
 SCRIPT_DIR=${0:A:h}
 REPO=${CHAIN_E2E_REPO:-$(cd $SCRIPT_DIR/../.. && pwd)}
+source "$REPO/scripts/local-chain/assert-suite-ran.sh"
 T=${CHAIN_E2E_WORKDIR:-$REPO/.chain-work}
 mkdir -p $T
 cd $REPO
@@ -187,6 +188,7 @@ run_phase() {
     foreign_validators | head -3 >&2
     exit 1
   fi
+  phase_name=$(basename "$test_file" .ts)
   echo "[$test_file] pool ready"
   (cd $REPO/apps/api && \
     CHAIN_E2E=1 \
@@ -196,7 +198,11 @@ run_phase() {
     CHAIN_E2E_HOUSE_POOL=$(echo "$pool_env" | sed -n 's/CHAIN_E2E_HOUSE_POOL=//p') \
     CHAIN_E2E_LP_MINT=$(echo "$pool_env" | sed -n 's/CHAIN_E2E_LP_MINT=//p') \
     CHAIN_E2E_TICK_SIGNER_KEYPAIR=$T/tick-signer.json \
-    npx vitest run "$test_file") && phase_ok=0 || phase_ok=$?
+    npx vitest run "$test_file" 2>&1 | tee "$T/vitest-$phase_name.out") && phase_ok=0 || phase_ok=$?
+  # Each phase runs one file, and a file whose variables are missing skips itself and exits
+  # zero. Without this the phase reports success having checked nothing, which is why the local
+  # runner needed the same guard as the other two.
+  assert_suite_ran "$T/vitest-$phase_name.out" "$test_file" || phase_ok=1
   kill $vpid 2>/dev/null || true
   return $phase_ok
 }
