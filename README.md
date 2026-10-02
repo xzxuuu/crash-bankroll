@@ -56,6 +56,13 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+A devnet run in which every test skipped is a failure, not a pass. vitest exits zero when
+nothing ran, and that is the one outcome this harness must never report as success: a
+duplicated key in the state file put a two line address into the environment, every test
+skipped on a missing variable, and the run printed a green summary. The count is read from
+vitest's own summary so it follows the suite as it grows, and a partial run says how many were
+skipped rather than passing quietly.
+
 The devnet state file is written whole by the deploy script, from the values that deployment
 actually used. It used to be read by the runner and written by nobody, so it was maintained by
 hand and accumulated keys from deployments that had been superseded. That is not a cosmetic
