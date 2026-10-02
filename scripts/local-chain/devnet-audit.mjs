@@ -18,6 +18,22 @@ const authority = JSON.parse(readFileSync(process.argv[3], "utf8"));
 // The shared public endpoint rate limits hard once a suite starts pulling transactions back,
 // so a private endpoint can be supplied in .chain-work/devnet-rpc.env as DEVNET_RPC_URL, which
 // is where the deploy scripts already look for one.
+// Taken from the environment with no default on purpose. A silent default turns every pool
+// that was not seeded with exactly that amount into a MATERIAL discrepancy that reads as the
+// protocol losing money, which is worse than not reconciling at all: this pool was topped up
+// with a second deposit and the audit reported the second deposit as unaccounted, to the
+// lamport. A pool funded more than once, or with any other seed, must state the total it was
+// given, and refusing to guess means a wrong number cannot hide inside a right one.
+const deposit = process.env.DEVNET_DEPOSIT_LAMPORTS === undefined
+  ? undefined
+  : BigInt(process.env.DEVNET_DEPOSIT_LAMPORTS);
+if (deposit === undefined) {
+  console.error("DEVNET_DEPOSIT_LAMPORTS is required: the total lamports seeded into the pool.");
+  console.error("The audit cannot infer it, and guessing here reports protocol faults that are");
+  console.error("really arithmetic about a number nobody told it.");
+  process.exit(1);
+}
+
 const connection = new Connection(
   process.env.DEVNET_RPC_URL ?? "https://api.devnet.solana.com",
   "confirmed"
@@ -102,21 +118,6 @@ for (let roundId = 0; roundId < Number(pool.nextRoundId); roundId += 1) {
 }
 const staked = BigInt(pool.totalSolStaked);
 console.log(`sum of round profit = ${wagered - paid} lamports`);
-// Taken from the environment with no default on purpose. A silent default turns every pool
-// that was not seeded with exactly that amount into a MATERIAL discrepancy that reads as the
-// protocol losing money, which is worse than not reconciling at all: this pool was topped up
-// with a second deposit and the audit reported the second deposit as unaccounted, to the
-// lamport. A pool funded more than once, or with any other seed, must state the total it was
-// given, and refusing to guess means a wrong number cannot hide inside a right one.
-const deposit = process.env.DEVNET_DEPOSIT_LAMPORTS === undefined
-  ? undefined
-  : BigInt(process.env.DEVNET_DEPOSIT_LAMPORTS);
-if (deposit === undefined) {
-  console.error("DEVNET_DEPOSIT_LAMPORTS is required: the total lamports seeded into the pool.");
-  console.error("The audit cannot infer it, and guessing here reports protocol faults that are");
-  console.error("really arithmetic about a number nobody told it.");
-  process.exit(1);
-}
 const delta = staked - deposit - (wagered - paid);
 const absolute = delta < 0n ? -delta : delta;
 
