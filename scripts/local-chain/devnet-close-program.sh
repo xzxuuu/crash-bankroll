@@ -60,29 +60,6 @@ echo "programdata $PROGRAM_DATA $data_balance"
 echo "authority  $AUTHORITY"
 echo
 
-if [[ "$CONFIRM" != "--confirm" ]]; then
-  cat <<PLAN
-dry run, nothing was sent. The order below is the only one the loader accepts:
-
-  1. empty the code in $PROGRAM_DATA, refunding the difference against a rent minimum
-     that scales with program size
-  2. close $PROGRAM_DATA
-  3. close $PROGRAM_ID, which is only possible once it holds no data
-
-If this is interrupted after step 1 the program is empty and therefore dead, and only
-steps 2 and 3 remain available. That is recoverable, but it is not recoverable as a
-working program.
-
-Anything the pool holds is not in these two accounts and will not be touched.
-
-Re-run with --confirm to execute.
-PLAN
-  exit 0
-fi
-
-echo "emptying $PROGRAM_DATA"
-# The loader will not accept a zero byte file as an upload, only as a result: it demands a
-# valid ELF and answers an empty one with an ELF error, leaving the program untouched. So this
 # How much code the ProgramData account holds, or "absent" when there is no such account.
 # Read through the size, never the chunk count: account.data is an array of base64 chunks, so its
 # length is how many chunks there are and has nothing to do with the program. Two chunks of a
@@ -106,6 +83,50 @@ code_is_gone() {
   [[ "$remaining" == "absent" || ( "$remaining" =~ ^[0-9]+$ && $remaining -le $ceiling ) ]]
 }
 
+# --pending reports what a program is holding and whether its recovery has landed, and stops.
+# Re-running with --confirm against a program whose shrink already applied is safe but needlessly
+# uploads an empty program again, which after a long wait for an epoch boundary is a confusing
+# thing to watch happen for no reason.
+if [[ "$CONFIRM" == "--pending" ]]; then
+  EMPTY_SO_PENDING="$REPO/scripts/local-chain/empty-program/target/deploy/emptysb.so"
+  if [[ -f "$EMPTY_SO_PENDING" ]]; then
+    pending_ceiling=$(( $(wc -c < "$EMPTY_SO_PENDING" | tr -d ' ') + 45 ))
+  else
+    pending_ceiling=45
+  fi
+  probe=$(programdata_bytes)
+  echo "programdata holds: $probe"
+  if code_is_gone "$probe" "$pending_ceiling"; then
+    echo "code is gone, so --confirm now only has the two closes left to run"
+  else
+    echo "code is still resident; an upgrade has to land at the epoch boundary first"
+  fi
+  exit 0
+fi
+
+if [[ "$CONFIRM" != "--confirm" ]]; then
+  cat <<PLAN
+dry run, nothing was sent. The order below is the only one the loader accepts:
+
+  1. empty the code in $PROGRAM_DATA, refunding the difference against a rent minimum
+     that scales with program size
+  2. close $PROGRAM_DATA
+  3. close $PROGRAM_ID, which is only possible once it holds no data
+
+If this is interrupted after step 1 the program is empty and therefore dead, and only
+steps 2 and 3 remain available. That is recoverable, but it is not recoverable as a
+working program.
+
+Anything the pool holds is not in these two accounts and will not be touched.
+
+Re-run with --confirm to execute.
+PLAN
+  exit 0
+fi
+
+echo "emptying $PROGRAM_DATA"
+# The loader will not accept a zero byte file as an upload, only as a result: it demands a
+# valid ELF and answers an empty one with an ELF error, leaving the program untouched. So this
 EMPTY_DIR="$REPO/scripts/local-chain/empty-program"
 EMPTY_SO="$EMPTY_DIR/target/deploy/emptysb.so"
 if [[ ! -f "$EMPTY_SO" ]]; then

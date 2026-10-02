@@ -95,6 +95,10 @@ detail of the audit, so the state file records it and the runner checks it befor
 state file missing it passes every address check and then fails at the last step, which is the
 worst place to find out.
 
+Recovery can be checked without touching anything: `devnet-close-program.sh --pending` reports
+how much code a program is holding and whether its shrink has landed, so a rerun after a long wait
+for an epoch boundary can see the state without uploading an empty program a second time.
+
 Reclaiming the rent from a deployed program is possible but strictly ordered, so
 `devnet-close-program.sh` prints the plan and does nothing unless told `--confirm`: empty the
 code, close the ProgramData account, which is only legal once empty, then close the Program
