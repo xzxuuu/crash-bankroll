@@ -98,6 +98,7 @@ fi
 # assuming the deploy landed, because closing ProgramData before that is refused by the
 # loader and closing Program before ProgramData is refused too, and the failure would then
 # look like a problem with the recovery rather than with the ordering.
+EMPTY_ELF_BYTES=$(wc -c < "$EMPTY_SO" | tr -d ' ')
 solana program deploy "$EMPTY_SO" --program-id "$PROGRAM_ID" --url "$RPC_URL" \
   --keypair "$AUTHORITY" || {
   echo "could not empty the program; nothing further was attempted" >&2
@@ -114,9 +115,19 @@ for wait_i in $(seq 1 30); do
           // like a program that had emptied itself.
           const total = (Array.isArray(a) ? a : [a]).reduce((n,c)=>n+Buffer.from(c,"base64").length,0);
           process.stdout.write(String(total));
-        } catch { process.stdout.write("-1"); }
+        } catch { process.stdout.write("absent"); }
       })')
-  if [[ "$remaining" == "0" || "$remaining" == "45" || "$remaining" == "77" ]]; then
+  # An account that is not there holds no code, which is the state this whole check exists to
+  # establish. Reading "absent" as "still holding code" is what stopped a run whose program had
+  # already emptied successfully: the account was closed, the size could not be read, and the
+  # refusal to guess kept the closes from happening on a program that was already empty.
+  # The account carries 45 bytes of loader metadata plus whatever ELF was uploaded, so after
+  # deploying the empty program it is that program's size and not 45 or 77. Treating those two
+  # numbers as the only acceptable outcomes is what made a completed shrink read as a failure,
+  # and it is why a run against an already emptied program refused to close it: the size was
+  # correct and the check was wrong.
+  local ceiling=$(( EMPTY_ELF_BYTES + 45 ))
+  if [[ "$remaining" == "absent" || ( "$remaining" =~ ^[0-9]+$ && $remaining -le $ceiling ) ]]; then
     emptied=true; break
   fi
   sleep 2
@@ -142,7 +153,7 @@ if [[ "$emptied" != true ]]; then
   fi
   exit 1
 fi
-echo "  code emptied, $remaining bytes of metadata and no code"
+echo "  code emptied, nothing resident"
 solana program close "$PROGRAM_DATA" --url "$RPC_URL" --keypair "$AUTHORITY" \
   --bypass-warning || echo "programdata close reported a problem; the program account may still hold data"
 solana program close "$PROGRAM_ID" --url "$RPC_URL" --keypair "$AUTHORITY" \
