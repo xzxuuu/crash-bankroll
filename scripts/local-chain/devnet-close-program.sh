@@ -83,7 +83,29 @@ fi
 echo "emptying $PROGRAM_DATA"
 # The loader will not accept a zero byte file as an upload, only as a result: it demands a
 # valid ELF and answers an empty one with an ELF error, leaving the program untouched. So this
-# deploys a real program with no instructions, which is what actually empties the code.
+# How much code the ProgramData account holds, or "absent" when there is no such account.
+# Read through the size, never the chunk count: account.data is an array of base64 chunks, so its
+# length is how many chunks there are and has nothing to do with the program. Two chunks of a
+# large program read as "2", which looks more empty than any real empty program ever is.
+programdata_bytes() {
+  solana account "$PROGRAM_DATA" --url "$RPC_URL" --output json 2>/dev/null \
+    | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
+        try {
+          const a = JSON.parse(d).account.data;
+          const total = (Array.isArray(a) ? a : [a]).reduce((n,c)=>n+Buffer.from(c,"base64").length,0);
+          process.stdout.write(String(total));
+        } catch { process.stdout.write("absent"); }
+      })'
+}
+
+# An account that is not there holds no code, which is the whole point of this check, and neither
+# does one holding no more than the empty program. Reading either as "still holding code" turns a
+# completed recovery into a refusal to act on it.
+code_is_gone() {
+  local remaining=$1 ceiling=$2
+  [[ "$remaining" == "absent" || ( "$remaining" =~ ^[0-9]+$ && $remaining -le $ceiling ) ]]
+}
+
 EMPTY_DIR="$REPO/scripts/local-chain/empty-program"
 EMPTY_SO="$EMPTY_DIR/target/deploy/emptysb.so"
 if [[ ! -f "$EMPTY_SO" ]]; then
@@ -93,71 +115,60 @@ if [[ ! -f "$EMPTY_SO" ]]; then
     exit 1
   }
 fi
-# No skip-confirmation flag: it does not exist in this CLI, and asking for it stopped the
-# first run dead at step one. The loop waits for the code to actually be gone instead of
-# assuming the deploy landed, because closing ProgramData before that is refused by the
-# loader and closing Program before ProgramData is refused too, and the failure would then
-# look like a problem with the recovery rather than with the ordering.
-EMPTY_ELF_BYTES=$(wc -c < "$EMPTY_SO" | tr -d ' ')
-solana program deploy "$EMPTY_SO" --program-id "$PROGRAM_ID" --url "$RPC_URL" \
-  --keypair "$AUTHORITY" || {
-  echo "could not empty the program; nothing further was attempted" >&2
-  exit 1
-}
-emptied=false
-for wait_i in $(seq 1 30); do
-  remaining=$(solana account "$PROGRAM_DATA" --url "$RPC_URL" --output json 2>/dev/null \
-    | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
-        try {
-          const a = JSON.parse(d).account.data;
-          // an array of base64 chunks, so its length is the chunk count and nothing to do with
-          // how much code is still resident. Two chunks of a large program read as "2" and look
-          // like a program that had emptied itself.
-          const total = (Array.isArray(a) ? a : [a]).reduce((n,c)=>n+Buffer.from(c,"base64").length,0);
-          process.stdout.write(String(total));
-        } catch { process.stdout.write("absent"); }
-      })')
-  # An account that is not there holds no code, which is the state this whole check exists to
-  # establish. Reading "absent" as "still holding code" is what stopped a run whose program had
-  # already emptied successfully: the account was closed, the size could not be read, and the
-  # refusal to guess kept the closes from happening on a program that was already empty.
-  # The account carries 45 bytes of loader metadata plus whatever ELF was uploaded, so after
-  # deploying the empty program it is that program's size and not 45 or 77. Treating those two
-  # numbers as the only acceptable outcomes is what made a completed shrink read as a failure,
-  # and it is why a run against an already emptied program refused to close it: the size was
-  # correct and the check was wrong.
-  local ceiling=$(( EMPTY_ELF_BYTES + 45 ))
-  if [[ "$remaining" == "absent" || ( "$remaining" =~ ^[0-9]+$ && $remaining -le $ceiling ) ]]; then
-    emptied=true; break
-  fi
-  sleep 2
-done
-if [[ "$emptied" != true ]]; then
-  # This is almost never a failure. The loader defers a program upgrade to the next epoch
-  # boundary, so a signed empty program is correct and simply not resident yet, and waiting a
-  # minute for it is waiting for nothing. Say when it will land, because "not attempting to
-  # close it" on its own reads as a broken script rather than as a program with a date on it.
-  epoch_line=$(solana epoch-info --url "$RPC_URL" 2>/dev/null)
-  current_slot=$(sed -n 's/^Slot: //p' <<< "$epoch_line")
-  range=$(sed -n 's/^Epoch Slot Range: \[\([0-9]*\)\.\.\([0-9]*\))/\1 \2/p' <<< "$epoch_line")
-  read -r range_start range_end <<< "$range"
-  if [[ -n "${current_slot:-}" && -n "${range_end:-}" ]]; then
-    remaining_slots=$(( range_end - current_slot ))
-    echo >&2
-    echo "the empty program is signed and waiting for the epoch to turn over" >&2
-    echo "  epoch $range_start..$range_end, $remaining_slots slots from the boundary" >&2
-    echo "  about $(( remaining_slots * 400 / 3600000 )) hours at a devnet slot of 400ms" >&2
-    echo "  re-run this command after that; the code empties and the two closes then succeed" >&2
-  else
+# The account carries 45 bytes of loader metadata plus whatever ELF was uploaded, so after a
+# successful shrink it is the empty program's size and not 45 or 77. Accepting only those two
+# numbers is what made a completed empty read as a failure.
+CEILING=$(( $(wc -c < "$EMPTY_SO" | tr -d ' ') + 45 ))
+
+if code_is_gone "$(programdata_bytes)" "$CEILING"; then
+  # The normal state for a rerun, and for any program whose shrink already released its rent.
+  # Uploading again is not merely wasted effort: it asks the cluster to rewrite a program that no
+  # longer exists, and that failed outright against an endpoint which would not answer
+  # getSlotLeaders, which has nothing to do with recovering anything.
+  echo "  the program is already empty, nothing to upload"
+else
+  echo "emptying $PROGRAM_DATA"
+  # A zero byte upload is refused as a malformed ELF and empties nothing, so this deploys a real
+  # program with no instructions. There is no skip-confirmation flag in this CLI and asking for
+  # one stopped the first run dead at step one, so the deploy is waited on rather than assumed.
+  solana program deploy "$EMPTY_SO" --program-id "$PROGRAM_ID" --url "$RPC_URL" \
+    --keypair "$AUTHORITY" || {
+    echo "could not empty the program; nothing further was attempted" >&2
+    exit 1
+  }
+  emptied=false
+  for wait_i in $(seq 1 30); do
+    if code_is_gone "$(programdata_bytes)" "$CEILING"; then
+      emptied=true; break
+    fi
+    sleep 2
+  done
+  if [[ "$emptied" != true ]]; then
+    # Rare, and worth explaining rather than reporting as a broken recovery: the loader defers a
+    # program upgrade to the next epoch, so a signed empty program is correct and simply not
+    # resident yet, and waiting a minute for it is waiting for nothing.
+    epoch_line=$(solana epoch-info --url "$RPC_URL" 2>/dev/null)
+    current_slot=$(sed -n 's/^Slot: //p' <<< "$epoch_line")
+    range=$(sed -n 's/^Epoch Slot Range: \[\([0-9]*\)\.\.\([0-9]*\))/\1 \2/p' <<< "$epoch_line")
+    read -r range_start range_end <<< "$range"
+    if [[ -n "${current_slot:-}" && -n "${range_end:-}" ]]; then
+      remaining_slots=$(( range_end - current_slot ))
+      echo >&2
+      echo "the empty program is signed and waiting for the epoch to turn over" >&2
+      echo "  epoch $range_start..$range_end, $remaining_slots slots from the boundary" >&2
+      echo "  about $(( remaining_slots * 400 / 3600000 )) hours at a devnet slot of 400ms" >&2
+      exit 1
+    fi
     echo "the program is still holding code after waiting; not attempting to close it" >&2
+    exit 1
   fi
-  exit 1
+  echo "  code emptied"
 fi
-echo "  code emptied, nothing resident"
+
 solana program close "$PROGRAM_DATA" --url "$RPC_URL" --keypair "$AUTHORITY" \
-  --bypass-warning || echo "programdata close reported a problem; the program account may still hold data"
+  --bypass-warning 2>/dev/null || echo "  programdata already closed"
 solana program close "$PROGRAM_ID" --url "$RPC_URL" --keypair "$AUTHORITY" \
-  --bypass-warning || echo "program close reported a problem"
+  --bypass-warning || echo "  program close reported a problem"
 
 echo
 echo "after:"
