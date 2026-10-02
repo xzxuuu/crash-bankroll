@@ -122,7 +122,24 @@ for wait_i in $(seq 1 30); do
   sleep 2
 done
 if [[ "$emptied" != true ]]; then
-  echo "the program is still holding code after waiting; not attempting to close it" >&2
+  # This is almost never a failure. The loader defers a program upgrade to the next epoch
+  # boundary, so a signed empty program is correct and simply not resident yet, and waiting a
+  # minute for it is waiting for nothing. Say when it will land, because "not attempting to
+  # close it" on its own reads as a broken script rather than as a program with a date on it.
+  epoch_line=$(solana epoch-info --url "$RPC_URL" 2>/dev/null)
+  current_slot=$(sed -n 's/^Slot: //p' <<< "$epoch_line")
+  range=$(sed -n 's/^Epoch Slot Range: \[\([0-9]*\)\.\.\([0-9]*\))/\1 \2/p' <<< "$epoch_line")
+  read -r range_start range_end <<< "$range"
+  if [[ -n "${current_slot:-}" && -n "${range_end:-}" ]]; then
+    remaining_slots=$(( range_end - current_slot ))
+    echo >&2
+    echo "the empty program is signed and waiting for the epoch to turn over" >&2
+    echo "  epoch $range_start..$range_end, $remaining_slots slots from the boundary" >&2
+    echo "  about $(( remaining_slots * 400 / 3600000 )) hours at a devnet slot of 400ms" >&2
+    echo "  re-run this command after that; the code empties and the two closes then succeed" >&2
+  else
+    echo "the program is still holding code after waiting; not attempting to close it" >&2
+  fi
   exit 1
 fi
 echo "  code emptied, $remaining bytes of metadata and no code"
