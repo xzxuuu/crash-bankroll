@@ -56,6 +56,19 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+`npm run check` begins with a pass over the chain harness's invariants, because the recurring
+defect in this repository has not been in the protocol code. It has been changing a contract and
+verifying the file that changed instead of the files that depend on it: three guards written
+against the path that was taken and assumed on the path that was not, a deposit total made
+required without updating the runner that supplies it, and a commit message claiming all three
+runners were wired when two were. Each was caught later and by hand, which is not a process.
+
+So the properties now live in a gate rather than in anyone's memory: every runner asserts that
+its suite actually ran, the state file has a writer and that writer refuses to record a
+deployment whose pool failed, the runner supplies what the audit demands, and the eject button
+still refuses a foreign cluster and a program that has not emptied. Removing the guard from the
+local gateway runner makes it fail, which is how it was checked.
+
 A devnet run in which every test skipped is a failure, not a pass. vitest exits zero when
 nothing ran, and that is the one outcome this harness must never report as success: a
 duplicated key in the state file put a two line address into the environment, every test
