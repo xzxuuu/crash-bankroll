@@ -56,6 +56,12 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+The devnet audit refuses to reconcile the pool against a guessed deposit total, since a wrong
+guess reads as the protocol losing money. That makes the total an input to a run rather than a
+detail of the audit, so the state file records it and the runner checks it before starting: a
+state file missing it passes every address check and then fails at the last step, which is the
+worst place to find out.
+
 Reclaiming the rent from a deployed program is possible but strictly ordered, so
 `devnet-close-program.sh` prints the plan and does nothing unless told `--confirm`: empty the
 code, close the ProgramData account, which is only legal once empty, then close the Program

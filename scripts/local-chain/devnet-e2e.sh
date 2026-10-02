@@ -46,6 +46,16 @@ state_value() {
   fi
   printf '%s' "$value"
 }
+# The audit reconciles the pool against the total lamports seeded into it and refuses to guess
+# that number, because a wrong guess reads as the protocol losing money. That makes the total a
+# required input to a run rather than a detail of the audit, so it is read and checked here too:
+# a state file without it would otherwise pass every check above and then fail at the last step.
+DEPOSIT_LAMPORTS=$(sed -n 's/^DEVNET_DEPOSIT_LAMPORTS=//p' "$T/devnet-state.env")
+if [[ ! "$DEPOSIT_LAMPORTS" =~ ^[0-9]+$ ]]; then
+  echo "DEVNET_DEPOSIT_LAMPORTS must be the total lamports seeded into the pool, got:" >&2
+  echo "  ${DEPOSIT_LAMPORTS:-<unset>}" >&2
+  exit 1
+fi
 for key in DEVNET_PROGRAM_ID DEVNET_HOUSE_POOL DEVNET_LP_MINT; do
   value=$(state_value "$key")
   if [[ ! "$value" =~ ^[1-9A-HJ-NP-Za-km-z]{32,44}$ ]]; then
@@ -68,7 +78,8 @@ authority_balance() {
 
 run_audit() {
   echo "auditing the bankroll on $RPC_URL"
-  DEVNET_RPC_URL=$RPC_URL node scripts/local-chain/devnet-audit.mjs "$PROGRAM_ID" "$AUTHORITY"
+  DEVNET_RPC_URL=$RPC_URL DEVNET_DEPOSIT_LAMPORTS=$DEPOSIT_LAMPORTS \
+    node scripts/local-chain/devnet-audit.mjs "$PROGRAM_ID" "$AUTHORITY"
 }
 
 if [ "${1:-}" = "--audit-only" ]; then
