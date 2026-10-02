@@ -16,6 +16,7 @@ set -uo pipefail
 export PATH="$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
 
 REPO=${CHAIN_E2E_REPO:-$(cd ${0:A:h}/../.. && pwd)}
+source "$REPO/scripts/local-chain/assert-suite-ran.sh"
 T=${CHAIN_E2E_WORKDIR:-$REPO/.chain-work}
 cd $REPO
 
@@ -108,29 +109,8 @@ CHAIN_E2E_TICK_SIGNER_KEYPAIR=$TICK \
   npx vitest run test/anchor-gateway.integration.test.ts --root apps/api "$@" 2>&1 | tee "$T/vitest.out"
 STATUS=${pipestatus[1]:-${PIPESTATUS[0]}}
 
-# A suite in which every test skipped exits zero. That is the one failure this harness must
-# never report as a pass, and it is not hypothetical: a duplicated key in the state file put a
-# two line address into the environment, every test skipped on a missing variable, and the run
-# printed a green summary. An audit afterwards read the balances and looked healthy too.
-#
-# The count is read from vitest's own summary rather than assumed, so if the suite grows this
-# follows it, and if it shrinks the failure names what went missing instead of passing quietly.
-# Read both numbers out of the summary line itself rather than assuming an order. vitest writes
-# "Tests  5 passed | 3 skipped (8)", so anchoring the pattern on the word Tests silently read
-# the skipped count as zero whenever anything also passed, and the note below never appeared.
-summary=$(sed -n '/Tests .*(/p' "$T/vitest.out" | tail -1)
-passed=$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) passed.*/\1/p' <<< "$summary")
-skipped=$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) skipped.*/\1/p' <<< "$summary")
-passed=${passed:-0}
-skipped=${skipped:-0}
-if [[ "$skipped" -gt 0 && "$passed" -eq 0 ]]; then
-  echo >&2
-  echo "every test skipped: nothing was verified against the cluster" >&2
-  echo "  $skipped skipped, 0 passed. Check CHAIN_E2E_* reached the tests." >&2
-  exit 1
-fi
+assert_suite_ran "$T/vitest.out" the devnet suite || exit 1
 
-echo
 echo "the authority now holds $(authority_balance) SOL"
 [[ "$skipped" -gt 0 ]] && echo "note: $skipped test(s) skipped, so this run is not a full pass"
 run_audit

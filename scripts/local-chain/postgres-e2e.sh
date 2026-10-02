@@ -67,4 +67,6 @@ else
 fi
 
 cd "$ROOT_DIR"
-POSTGRES_E2E=1 npx vitest run test/postgres-persistence.integration.test.ts --root apps/api
+source "$ROOT_DIR/scripts/local-chain/assert-suite-ran.sh"
+POSTGRES_E2E=1 npx vitest run test/postgres-persistence.integration.test.ts --root apps/api 2>&1 | tee "$PGDATA_DIR/vitest.out"
+assert_suite_ran "$PGDATA_DIR/vitest.out" the postgres suite || exit 1
