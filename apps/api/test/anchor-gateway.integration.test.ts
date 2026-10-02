@@ -56,7 +56,18 @@ const bytes = (value: number): Uint8Array => {
 // throwaway validator and is exactly what made this suite unusable against devnet, where the
 // pool keeps the round ids it has already used. The chain is therefore sized from where the
 // pool actually is.
+let chainDepthCache: number | undefined;
+
+// Read once per run, and that is load bearing rather than lazy. The seed for a round is the
+// terminal hashed a fixed number of times, so the depth decides which seed a given round id
+// commits to. Recomputing it mid run moves the mapping, and every round already committed is
+// then unfinalisable, which strands an active round and makes the next test fail on
+// RoundAlreadyActive for what looks like a program problem. One depth per run keeps every round
+// consistent; the slack is what stops the chain running out, not the staleness.
 const chainDepth = async (): Promise<number> => {
+  if (chainDepthCache !== undefined) {
+    return chainDepthCache;
+  }
   const connection = new Connection(required("CHAIN_E2E_RPC"), "confirmed");
   const authority = authorityKeypair();
   const program = new Program<Idl>(
@@ -65,11 +76,8 @@ const chainDepth = async (): Promise<number> => {
   );
   const housePool = new PublicKey(required("CHAIN_E2E_HOUSE_POOL"));
   const pool = await housePoolOf(program).fetch(housePool, "confirmed");
-  // Recomputed rather than cached, because every test writes its own chain file and a reading
-  // taken by an early test goes stale by the time the later ones run. The slack covers a whole
-  // run rather than the pool as it stood when this was called, which is what a cached reading
-  // got wrong: the suite creates rounds of its own, so the pool moves underneath the answer.
-  return Number(pool.nextRoundId) + 32;
+  chainDepthCache = Number(pool.nextRoundId) + 32;
+  return chainDepthCache;
 };
 
 const testServerSeed = (roundId: number, depth: number): Uint8Array => {
