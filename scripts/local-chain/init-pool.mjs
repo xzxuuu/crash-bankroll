@@ -90,8 +90,14 @@ if (existingAuthorityTick !== undefined && !alreadyInitialised) {
 // more than the wallet held. This sat below the already initialised branch until a rerun
 // against an existing pool proved it, which is the same one path tested as the whole story.
 const depositLamports = Number(process.env.E2E_POOL_DEPOSIT_LAMPORTS ?? 50_000_000_000);
+// Funding an intermediate player only happens when depositing as one. Depositing as the
+// authority skips that account entirely, and charging for it refused a deployment that was
+// entirely affordable: 4.58 SOL held, 4 SOL wanted, and 104 demanded.
+const fundsAnIntermediatePlayer = !alreadyInitialised && process.env.E2E_DEPOSIT_AS_AUTHORITY !== "1";
 const requiredLamports =
-  (alreadyInitialised ? 0 : Number(process.env.E2E_POOL_FUNDING_LAMPORTS ?? 100_000_000_000)) +
+  (fundsAnIntermediatePlayer
+    ? Number(process.env.E2E_POOL_FUNDING_LAMPORTS ?? 100_000_000_000)
+    : 0) +
   depositLamports +
   10_000_000;
 const affordable = await connection.getBalance(authority.publicKey, "confirmed");
