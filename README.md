@@ -69,6 +69,13 @@ deployment whose pool failed, the runner supplies what the audit demands, and th
 still refuses a foreign cluster and a program that has not emptied. Removing the guard from the
 local gateway runner makes it fail, which is how it was checked.
 
+The local gateway suite refuses a pool that has already played rounds, because the pool that
+init reports as already initialised is not evidence that it is the one this run created. The tick
+signer is stable between runs, so a stale validator still holding the port looked exactly like a
+fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in between, failing on
+RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
+the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
+
 A devnet run in which every test skipped is a failure, not a pass. vitest exits zero when
 nothing ran, and that is the one outcome this harness must never report as success: a
 duplicated key in the state file put a two line address into the environment, every test

@@ -110,6 +110,16 @@ if (affordable < requiredLamports) {
 }
 if (alreadyInitialised) {
   console.log("POOL_ALREADY_INITIALISED=1");
+  // How far the pool has been used, so a caller can tell a pool it just created from one that
+  // survived a previous run. This branch succeeded before for a stale pool too, since the tick
+  // signer is stable, so a runner that trusted it went on to test against rounds that were
+  // already in flight and failed on RoundAlreadyActive and ActiveRoundInProgress. Reporting the
+  // round count lets the runner refuse that instead of diagnosing it later.
+  const live = await program.account.housePool
+    .fetch(housePool, "confirmed")
+    .then((pool) => Number(pool.nextRoundId))
+    .catch(() => -1);
+  console.log(`POOL_NEXT_ROUND_ID=${live}`);
   console.log(`CHAIN_E2E_HOUSE_POOL=${housePool.toBase58()}`);
   console.log(`CHAIN_E2E_LP_MINT=${lpMint.toBase58()}`);
   const depositOnly = program.methods

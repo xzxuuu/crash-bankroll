@@ -188,6 +188,17 @@ run_phase() {
     foreign_validators | head -3 >&2
     exit 1
   fi
+  # A pool that has already played rounds is not the one this phase was meant to test against.
+  # The cause is a validator from a previous run still holding the port when the fresh one was
+  # started, which is why the suite was reliably 11 of 11 or 4 of 11 and never anything between.
+  pool_next_round=$(echo "$pool_env" | sed -n 's/POOL_NEXT_ROUND_ID=//p')
+  if [[ -n "$pool_next_round" && "$pool_next_round" != "0" && "${ALLOW_DIRTY_POOL:-0}" != "1" ]]; then
+    echo "the pool at $RPC_PORT has already played $pool_next_round round(s), so this is not a" >&2
+    echo "fresh validator and the suite would fail on rounds already in flight" >&2
+    kill $vpid 2>/dev/null || true
+    echo "set ALLOW_DIRTY_POOL=1 to run against it anyway" >&2
+    exit 1
+  fi
   phase_name=$(basename "$test_file" .ts)
   echo "[$test_file] pool ready"
   (cd $REPO/apps/api && \
