@@ -100,10 +100,22 @@ rm -f $REPO/init-pool.local.mjs
 # alongside the current one. A duplicated key there does not fail loudly, it silently skips the
 # whole suite and still reports success, which is the worst failure this harness has. Written
 # whole, from the values this script actually used, so it cannot drift from the deployment.
+# Refuse to write a state file with a hole in it. If the pool failed to initialise, its output
+# holds nothing worth extracting and sed yields an empty value, which is how a file that
+# describes nothing gets left behind for the next run to trust. An empty key is caught by the
+# runner later, but only after a deployment has already been reported as finished.
+POOL_PDA=$(sed -n 's/^CHAIN_E2E_HOUSE_POOL=//p' $T/devnet-pool.env)
+LP=$(sed -n 's/^CHAIN_E2E_LP_MINT=//p' $T/devnet-pool.env)
+if [[ -z "$POOL_PDA" || -z "$LP" ]]; then
+  echo "the pool did not initialise, so there is nothing to record; not writing the state file" >&2
+  echo "  $T/devnet-pool.env holds:" >&2
+  sed -n '1,10p' "$T/devnet-pool.env" >&2
+  exit 1
+fi
 {
   echo "DEVNET_PROGRAM_ID=$PROGRAM_PUB"
-  echo "DEVNET_HOUSE_POOL=$(sed -n 's/^CHAIN_E2E_HOUSE_POOL=//p' $T/devnet-pool.env)"
-  echo "DEVNET_LP_MINT=$(sed -n 's/^CHAIN_E2E_LP_MINT=//p' $T/devnet-pool.env)"
+  echo "DEVNET_HOUSE_POOL=$POOL_PDA"
+  echo "DEVNET_LP_MINT=$LP"
   echo "DEVNET_DEPLOY_KEYPAIR=$DEPLOY_KEYPAIR"
   echo "DEVNET_TICK_KEYPAIR=$TICK_KEYPAIR"
   echo "DEVNET_DEPOSIT_LAMPORTS=100000000"
