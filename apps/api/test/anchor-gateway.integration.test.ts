@@ -80,6 +80,34 @@ const chainDepth = async (): Promise<number> => {
   return chainDepthCache;
 };
 
+// One funding path for the whole suite, and it tops up to the amount asked for rather than
+// sending it every time. Three copies of this lived inside individual tests and each one
+// transferred blindly, so funding the same account twice in a run cost twice, and a devnet run
+// spent more SOL handing out test money than the pool ever held. The counter is here so the
+// cost of a run is a measurement rather than something inferred from a drained balance.
+let fundingSpent = 0;
+export const fundingSpentLamports = (): number => fundingSpent;
+const fund = async (
+  connection: Connection,
+  authority: Keypair,
+  target: PublicKey,
+  lamports: number
+): Promise<void> => {
+  const existing = await connection.getBalance(target, "confirmed");
+  if (existing >= lamports) {
+    return;
+  }
+  const topUp = lamports - existing;
+  const signature = await connection.sendTransaction(
+    new Transaction().add(
+      SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports: topUp })
+    ),
+    [authority]
+  );
+  await confirmSignature(connection, signature);
+  fundingSpent += topUp;
+};
+
 const testServerSeed = (roundId: number, depth: number): Uint8Array => {
   let seed: Uint8Array = seedChainTerminal();
   for (let index = 0; index < depth - 1 - roundId; index += 1) {
@@ -1280,17 +1308,8 @@ describeChain("solana gateway against a local validator", () => {
         ASSOCIATED_TOKEN_PROGRAM_ID
       )[0];
 
-    const fund = async (target: PublicKey, lamports: number): Promise<void> => {
-      const signature = await connection.sendTransaction(
-        new Transaction().add(
-          SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports })
-        ),
-        [authority]
-      );
-      await confirmSignature(connection, signature);
-    };
     const depositFor = async (wallet: Keypair, lamports: number): Promise<void> => {
-      await fund(wallet.publicKey, 600_000_000);
+      await fund(connection, authority, wallet.publicKey, 600_000_000);
       await methodsOf(programOf(wallet))
         .depositBankroll(new BN(lamports))
         .accountsStrict({
@@ -1313,7 +1332,7 @@ describeChain("solana gateway against a local validator", () => {
         .accountsStrict({ authority: authority.publicKey, housePool })
         .rpc();
       await depositFor(depositor, 400_000_000);
-      await fund(bettor.publicKey, 400_000_000);
+      await fund(connection, authority, bettor.publicKey, 400_000_000);
 
       await gateway.commitSeed({
         roundId,
@@ -1498,15 +1517,6 @@ describeChain("solana gateway against a local validator", () => {
       )[0];
     // confirmed, because the next instruction debits the account and an unconfirmed
     // transfer reads as a wallet with no record of a prior credit
-    const fund = async (target: PublicKey, lamports: number): Promise<void> => {
-      const signature = await connection.sendTransaction(
-        new Transaction().add(
-          SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports })
-        ),
-        [authority]
-      );
-      await confirmSignature(connection, signature);
-    };
     const depositor = Keypair.generate();
     const bettor = Keypair.generate();
     const roundId = (await gateway.getBankrollState()).nextRoundId;
@@ -1537,7 +1547,7 @@ describeChain("solana gateway against a local validator", () => {
         .accountsStrict({ authority: authority.publicKey, housePool })
         .rpc();
       for (const wallet of [depositor, bettor]) {
-        await fund(wallet.publicKey, 900_000_000);
+        await fund(connection, authority, wallet.publicKey, 900_000_000);
       }
       await methodsOf(programOf(depositor))
         .depositBankroll(new BN(400_000_000))
@@ -1723,13 +1733,6 @@ describeChain("solana gateway against a local validator", () => {
     const playerProgram = programOf(player);
     const authorityProgram = programOf(authority);
 
-    const fund = async (target: PublicKey, lamports: number): Promise<void> => {
-      const signature = await connection.sendTransaction(
-        new Transaction().add(SystemProgram.transfer({ fromPubkey: authority.publicKey, toPubkey: target, lamports })),
-        [authority]
-      );
-      await confirmSignature(connection, signature);
-    };
 
     try {
       // a one second window makes the unbonding boundary reachable inside the test
@@ -1740,7 +1743,7 @@ describeChain("solana gateway against a local validator", () => {
       const configured = await fetchHousePool(programOf(authority), housePool);
       expect(configured.unbondingSeconds).toBe(1);
 
-      await fund(player.publicKey, 500_000_000);
+      await fund(connection, authority, player.publicKey, 500_000_000);
       const depositAmount = 200_000_000;
       await methodsOf(playerProgram)
         .depositBankroll(new BN(depositAmount))
