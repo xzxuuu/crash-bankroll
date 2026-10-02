@@ -81,12 +81,51 @@ PLAN
 fi
 
 echo "emptying $PROGRAM_DATA"
-: > "$T/empty.so"
-solana program deploy "$T/empty.so" --program-id "$PROGRAM_ID" --url "$RPC_URL" \
-  --keypair "$AUTHORITY" --skip-confirmation || {
+# The loader will not accept a zero byte file as an upload, only as a result: it demands a
+# valid ELF and answers an empty one with an ELF error, leaving the program untouched. So this
+# deploys a real program with no instructions, which is what actually empties the code.
+EMPTY_DIR="$REPO/scripts/local-chain/empty-program"
+EMPTY_SO="$EMPTY_DIR/target/deploy/emptysb.so"
+if [[ ! -f "$EMPTY_SO" ]]; then
+  echo "building the empty program once"
+  (cd "$EMPTY_DIR" && cargo-build-sbf >/dev/null) || {
+    echo "could not build the empty program; nothing was attempted" >&2
+    exit 1
+  }
+fi
+# No skip-confirmation flag: it does not exist in this CLI, and asking for it stopped the
+# first run dead at step one. The loop waits for the code to actually be gone instead of
+# assuming the deploy landed, because closing ProgramData before that is refused by the
+# loader and closing Program before ProgramData is refused too, and the failure would then
+# look like a problem with the recovery rather than with the ordering.
+solana program deploy "$EMPTY_SO" --program-id "$PROGRAM_ID" --url "$RPC_URL" \
+  --keypair "$AUTHORITY" || {
   echo "could not empty the program; nothing further was attempted" >&2
   exit 1
 }
+emptied=false
+for wait_i in $(seq 1 30); do
+  remaining=$(solana account "$PROGRAM_DATA" --url "$RPC_URL" --output json 2>/dev/null \
+    | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{
+        try {
+          const a = JSON.parse(d).account.data;
+          // an array of base64 chunks, so its length is the chunk count and nothing to do with
+          // how much code is still resident. Two chunks of a large program read as "2" and look
+          // like a program that had emptied itself.
+          const total = (Array.isArray(a) ? a : [a]).reduce((n,c)=>n+Buffer.from(c,"base64").length,0);
+          process.stdout.write(String(total));
+        } catch { process.stdout.write("-1"); }
+      })')
+  if [[ "$remaining" == "0" || "$remaining" == "45" || "$remaining" == "77" ]]; then
+    emptied=true; break
+  fi
+  sleep 2
+done
+if [[ "$emptied" != true ]]; then
+  echo "the program is still holding code after waiting; not attempting to close it" >&2
+  exit 1
+fi
+echo "  code emptied, $remaining bytes of metadata and no code"
 solana program close "$PROGRAM_DATA" --url "$RPC_URL" --keypair "$AUTHORITY" \
   --bypass-warning || echo "programdata close reported a problem; the program account may still hold data"
 solana program close "$PROGRAM_ID" --url "$RPC_URL" --keypair "$AUTHORITY" \
@@ -97,4 +136,3 @@ echo "after:"
 solana balance "$PROGRAM_ID" --url "$RPC_URL" 2>/dev/null || echo "  program: closed"
 solana balance "$PROGRAM_DATA" --url "$RPC_URL" 2>/dev/null || echo "  programdata: closed"
 solana balance "$(solana-keygen pubkey "$AUTHORITY")" --url "$RPC_URL"
-rm -f "$T/empty.so"
