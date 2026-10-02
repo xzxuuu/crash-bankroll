@@ -56,6 +56,14 @@ always answer true fails the tests, which is the only reason to believe it works
 the keepalive, since the lock lives on the session and a connection reaped for idleness hands
 the lease to whoever asks next.
 
+The devnet pool script refuses to run without an explicit tick signer, and says so plainly if
+the pool it finds was created under a different one. Both exist because it used to generate a
+throwaway keypair and let the program store it as the tick authority: the key signs every
+cashout, so such a pool can never pay out again, and because it then looks initialised for
+that ephemeral signer, no correct keypair matches it either. The symptom arrives much later as
+a gateway refusing to start because the tick authority does not match, which reads as a
+configuration fault rather than as a signer that was thrown away.
+
 The socket size limit counts bytes, and the test that pins it fails if it counts characters
 instead. That limit is the only thing between a client and the engine's memory, and characters
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them

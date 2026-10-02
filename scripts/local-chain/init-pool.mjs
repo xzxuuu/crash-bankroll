@@ -46,9 +46,20 @@ const lpMint = pda("lp-mint", housePool.toBuffer());
 const programData = PublicKey.findProgramAddressSync([programId.toBuffer()], UPGRADEABLE_LOADER)[0];
 
 const tickSignerPath = process.env.E2E_TICK_KEYPAIR;
-const tickSigner = tickSignerPath === undefined
-  ? Keypair.generate()
-  : Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(tickSignerPath, "utf8"))));
+if (tickSignerPath === undefined || tickSignerPath === "") {
+  // Previously this generated a throwaway keypair instead, and the program wrote that into
+  // the pool as its tick authority permanently. Nothing can cash out against such a pool
+  // afterwards, and because the pool then looks initialised for that ephemeral signer, no
+  // correct keypair ever matches it either: the mismatch reads as a configuration fault in
+  // the gateway rather than as a signer that was thrown away on the floor. The tick signer
+  // signs every cashout, so it has to be a key that still exists tomorrow.
+  console.error("E2E_TICK_KEYPAIR is required: the tick signer signs every cashout and the");
+  console.error("pool stores it permanently, so a generated key cannot be recovered from.");
+  process.exit(1);
+}
+const tickSigner = Keypair.fromSecretKey(
+  Uint8Array.from(JSON.parse(readFileSync(tickSignerPath ?? "", "utf8")))
+);
 console.log(`TICK=${tickSigner.publicKey.toBase58()}`);
 // the pool may already exist from an earlier run whose confirmation timed out
 const existingPool = await connection.getAccountInfo(housePool, "confirmed");
@@ -62,6 +73,16 @@ const alreadyInitialised =
   existingAuthorityTick !== undefined &&
   existingAuthorityTick.authority === authority.publicKey.toBase58() &&
   existingAuthorityTick.tick === tickSigner.publicKey.toBase58();
+if (existingAuthorityTick !== undefined && !alreadyInitialised) {
+  // The pool exists under a different signer, and the one written into it is the only key that
+  // can ever cash out against it. Say so here, because the symptom otherwise arrives much later
+  // as a gateway refusing to start with the tick authority not matching.
+  console.error(
+    `this pool already exists under tick ${existingAuthorityTick.tick}, not ` +
+      `${tickSigner.publicKey.toBase58()}; the stored one is the only key that can cash out`
+  );
+  process.exit(1);
+}
 if (alreadyInitialised) {
   console.log("POOL_ALREADY_INITIALISED=1");
   console.log(`CHAIN_E2E_HOUSE_POOL=${housePool.toBase58()}`);
