@@ -121,6 +121,13 @@ instead. That limit is the only thing between a client and the engine's memory, 
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
 let a client send three times the intended load in any language that is not Latin.
 
+`describeCause` decides what an operator reads when a Solana write fails ambiguously, and it is
+tested on a chain of nested causes rather than a single error. That is the case that matters: the
+runtime wraps the real reason, so a message that stops at the wrapper reports every failure as a
+confirmation timeout. A system program refusing a transfer it could not cover was reported as
+`custom program error: 0x1` with nothing to say which transfer, and took hours to trace, because
+nothing unwrapped it. Truncating the chain fails two of the tests.
+
 Anchor mode's required-field validation is covered, and one branch was removed rather than
 tested: `SOLANA_IDL_PATH` carries a default of the committed IDL, so a check that it was supplied
 could never fire. Dead protection reads as live protection. Where a required field looked optional,

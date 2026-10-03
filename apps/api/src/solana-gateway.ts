@@ -74,7 +74,13 @@ export class AmbiguousConfirmationError extends Error {
   }
 }
 
-const describeCause = (cause: unknown): string => {
+// Exported for its own test. This is the function that decides what an operator reads when a
+// Solana write fails ambiguously, and the case that matters is a nested cause: the runtime wraps
+// the real reason, and a message that stopped at the wrapper reads as a confirmation timeout no
+// matter what actually went wrong. That is not hypothetical: a system program refusing a transfer
+// it could not cover was reported as "custom program error: 0x1" and took hours to trace, because
+// the reason was several layers down and nothing had unwrapped it.
+export const describeCause = (cause: unknown): string => {
   if (cause instanceof Error) {
     const nested = cause.cause === undefined ? "" : `: ${describeCause(cause.cause)}`;
     return `${cause.name}: ${cause.message}${nested}`;
