@@ -121,6 +121,11 @@ instead. That limit is the only thing between a client and the engine's memory, 
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
 let a client send three times the intended load in any language that is not Latin.
 
+The round state cache says so when a write fails. It has a safe fallback, since state is rebuilt
+from the chain, so the engine keeps settling rounds either way, and that is precisely why the
+failure needs saying out loud: a cache that stopped being written looks identical to one being
+written normally, and the only symptom is unexplained extra work.
+
 The production replay protection covers its claim path directly, because one property of one call
 carries the whole guarantee: the claim has to be a single atomic set-if-absent with an expiry, and
 dropping the `NX` would let two requests with the same nonce both believe they were first while

@@ -14,6 +14,9 @@ interface RedisCall {
 
 const calls: RedisCall[] = [];
 let connectFails = false;
+// Makes one operation fail without taking the client down, which is the only way to reach a
+// write that fails while the connection itself is healthy.
+let setFails = false;
 const store = new Map<string, string>();
 
 class FakeRedis {
@@ -50,6 +53,9 @@ class FakeRedis {
 
   public async set(key: string, ...rest: unknown[]): Promise<"OK" | null> {
     calls.push({ method: "set", args: [key, ...rest] });
+    if (setFails) {
+      throw new Error("write timed out");
+    }
     const nx = rest.includes("NX");
     if (nx && store.has(key)) {
       return null;
@@ -83,9 +89,16 @@ const roundState = (overrides: Record<string, unknown> = {}): PublicRoundState =
     ...overrides
   }) as unknown as PublicRoundState;
 
-const build = (options: { allowMemoryFallback?: boolean; keyPrefix?: string } = {}) =>
+const build = (
+  options: {
+    allowMemoryFallback?: boolean;
+    keyPrefix?: string;
+    logger?: { warn: (payload: unknown, message: string) => void };
+  } = {}
+) =>
   new RedisReplayProtection({
     url: "redis://unused",
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
     ...(options.allowMemoryFallback === undefined
       ? {}
       : { allowMemoryFallback: options.allowMemoryFallback }),
@@ -97,6 +110,7 @@ describe("redis replay protection", () => {
     calls.length = 0;
     store.clear();
     connectFails = false;
+    setFails = false;
   });
 
   it("claims a nonce with a single atomic set-if-absent carrying the expiry", async () => {
@@ -178,5 +192,18 @@ describe("redis replay protection", () => {
     const connects = calls.filter((call) => call.method === "connect").length;
     await protection.claim("player:nonce-5", 30_000);
     expect(calls.filter((call) => call.method === "connect").length).toBe(connects);
+  });
+
+  it("says so when a round state cannot be cached, rather than failing silently", async () => {
+    // The engine still works: round state is rebuilt from the chain on the next read. What it
+    // must not do is fail quietly, because a cache that stopped being written looks identical
+    // to one that is being written normally and the only symptom is unexplained extra work.
+    const warnings: string[] = [];
+    const protection = build({
+      logger: { warn: (_payload, message) => warnings.push(message) }
+    });
+    setFails = true;
+    await protection.setRoundState(7, roundState(), 60_000);
+    expect(warnings.some((message) => /round state could not be cached/i.test(message))).toBe(true);
   });
 });

@@ -101,8 +101,17 @@ export class RedisReplayProtection implements ReplayProtection {
         "PX",
         ttlMs
       );
-    } catch {
+    } catch (error) {
       this.unavailable = true;
+      // Said out loud, because nothing else reports it. Round state has a safe fallback: it is
+      // reconstructed from the chain, so the engine keeps working and keeps settling rounds
+      // correctly. What it does not do is tell anyone, so a cache that has been failing for an
+      // hour looks exactly like one that is being written and read normally, and the only
+      // symptom is the engine doing more work than it should with no visible cause.
+      this.logger?.warn(
+        { dependency: "redis", roundId, error: error instanceof Error ? error.message : String(error) },
+        "Round state could not be cached; it will be rebuilt from the chain on the next read"
+      );
     }
   }
 
