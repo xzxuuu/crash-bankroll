@@ -121,6 +121,12 @@ instead. That limit is the only thing between a client and the engine's memory, 
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
 let a client send three times the intended load in any language that is not Latin.
 
+Anchor mode's required-field validation is covered, and one branch was removed rather than
+tested: `SOLANA_IDL_PATH` carries a default of the committed IDL, so a check that it was supplied
+could never fire. Dead protection reads as live protection. Where a required field looked optional,
+it turned out to be by design: the gateway takes the program id from the IDL address when none is
+configured, so demanding it would make an inline IDL unusable on its own.
+
 The round state cache says so when a write fails. It has a safe fallback, since state is rebuilt
 from the chain, so the engine keeps settling rounds either way, and that is precisely why the
 failure needs saying out loud: a cache that stopped being written looks identical to one being

@@ -160,13 +160,11 @@ const environmentSchema = z
           message: "SEED_TERMINAL_PATH is required in anchor mode"
         });
       }
-      if (value.SOLANA_IDL_PATH === undefined && value.SOLANA_IDL_JSON === undefined) {
-        context.addIssue({
-          code: "custom",
-          path: ["SOLANA_IDL_PATH"],
-          message: "an IDL path or JSON value is required in anchor mode"
-        });
-      }
+      // There used to be a check here that an IDL path or JSON was supplied. It could not fire:
+      // SOLANA_IDL_PATH carries a default of the committed IDL, so it is never undefined and the
+      // condition was unreachable. Verified by removing the default, at which point it appears.
+      // Dead protection reads as live protection, and leaving it invited a test that passed for
+      // the wrong reason. The default is the guarantee.
       if (value.RELAYER_KEYPAIR_PATH === undefined) {
         context.addIssue({
           code: "custom",
