@@ -1523,7 +1523,16 @@ export class CrashEngine {
     let paused: boolean;
     try {
       paused = (await this.gateway.getBankrollState()).bankroll.paused;
-    } catch {
+    } catch (error) {
+      // Failing open is deliberate and safe: the program refuses to commit a round on a paused
+      // pool, so this costs a rejected transaction rather than a round played while paused. What
+      // it must not do is fail quietly, because a pool that is paused and unreadable looks
+      // exactly like one that is not paused, and the symptom is an engine repeatedly trying to
+      // start rounds that cannot start.
+      this.logger?.warn(
+        { error: error instanceof Error ? error.message : String(error) },
+        "Could not read the pool pause state; proceeding, and the program will refuse a paused pool"
+      );
       return false;
     }
     if (!paused) {

@@ -121,6 +121,12 @@ instead. That limit is the only thing between a client and the engine's memory, 
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
 let a client send three times the intended load in any language that is not Latin.
 
+The engine's pause check fails open, deliberately, because the program refuses to commit a round
+on a paused pool, so an unreadable pause state costs a rejected transaction rather than a round
+played while paused. It says so when it does, because a paused pool that cannot be read looks
+exactly like one that is not, and the symptom otherwise is an engine that keeps trying to start
+rounds which cannot start with nothing to explain it.
+
 Every Solana gateway error that carries a cause unwraps it into its message, including the
 transaction failure, which is the one an operator actually meets. A signature identifies the
 transaction for someone with an explorer; the reason is what says what to do next. Two errors in

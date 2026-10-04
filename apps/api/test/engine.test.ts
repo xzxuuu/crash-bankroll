@@ -1050,6 +1050,54 @@ describe("crash engine", () => {
     }
   });
 
+  it("says so when it cannot read the pool pause state, rather than looking unpaused", async () => {
+    // Failing open is right: the program refuses to commit a round on a paused pool, so the cost
+    // is a rejected transaction and not a round played while paused. Failing open is only
+    // defensible if it is visible, because a paused pool that cannot be read looks exactly like
+    // one that is not paused, and the symptom is an engine that keeps trying to start rounds
+    // which cannot start, with nothing to explain it.
+    const appConfig = config();
+    const clock = new ManualClock();
+    const scheduler = new ManualScheduler(clock);
+    const chain = await createSmallSeedChain(
+      4,
+      Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+    );
+    const clientSeed = await findNonInstantClientSeed(chain.get(0), appConfig.HOUSE_EDGE_BPS);
+    const gateway = new MockGateway({ now: () => clock.now() });
+    gateway.getBankrollState = async (): Promise<never> => {
+      throw new Error("rpc is unreachable");
+    };
+    const warnings: string[] = [];
+    const engine = new CrashEngine({
+      config: appConfig,
+      gateway,
+      persistence: new MemoryPersistence(),
+      replay: new MemoryReplayProtection(),
+      seedChain: chain,
+      clock,
+      scheduler,
+      logger: {
+        debug: (): void => undefined,
+        info: (): void => undefined,
+        warn: (_payload: unknown, message?: string): void => {
+          warnings.push(message ?? "");
+        },
+        error: (): void => undefined
+      },
+      randomClientSeed: () => clientSeed,
+      uuid: () => "pause-unreadable"
+    });
+    // Called directly rather than through start, because the bankroll refresh happens first and
+    // surfaces the same failure on its own terms. The point under test is what this specific
+    // catch does, not the order the two reads happen in.
+    const deferring = await (
+      engine as unknown as { deferWhilePaused(): Promise<boolean> }
+    ).deferWhilePaused();
+    expect(deferring).toBe(false);
+    expect(warnings.some((message) => /pause state/i.test(message))).toBe(true);
+  });
+
   it("reports a paused pool as not serving, and stops saying so when it is lifted", async () => {
     // A pause is an operator action, not a fault. The pool takes no bets, no deposits and no
     // new rounds while paused, so an engine that reported itself healthy would be sending
