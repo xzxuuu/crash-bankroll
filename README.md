@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+A payout that cannot be represented is refused rather than wrapped, and that path is pinned by hand
+because every payout vector divides comfortably inside u64 and the fixture cannot express an error.
+Wrapping there would hand a player a small number against a large stake, which is the worst
+possible failure in this codebase and the one most easily introduced by a cast.
+
 The shared math vectors include cases where the share maths has to round down, because every
 other case divided exactly. The floor is what leaves a remainder behind when someone withdraws, and
 that remainder is real: it is the dust the on chain audit finds and classifies. Rounding up instead

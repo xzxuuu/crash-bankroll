@@ -587,7 +587,7 @@ mod shared_vector_tests {
     use super::{
         crash_multiplier_from_digest, hmac_outcome_digest, mint_amount_for_deposit,
         outcome_message, payout_lamports, profit_lamports, tick_multiplier_upper_bound,
-        tick_proof_message, withdrawal_amount,
+        tick_proof_message, withdrawal_amount, MathError, ONE_X_U32,
     };
 
     const VECTORS: &str = include_str!("../../../packages/shared/test-vectors/math-vectors.json");
@@ -633,6 +633,28 @@ mod shared_vector_tests {
     }
 
     #[test]
+    fn a_payout_that_cannot_be_represented_refuses_rather_than_wrapping() {
+        // Every payout vector divides comfortably inside u64, so the overflow path was reachable
+        // but never reached by the fixture, which cannot express an error. A payout that wrapped
+        // would be a small number handed to a player who staked a large one, so this is the one
+        // payout case worth pinning by hand.
+        assert_eq!(
+            payout_lamports(u64::MAX, u32::MAX),
+            Err(MathError::ArithmeticOverflow),
+            "a payout beyond u64 must be refused, not truncated"
+        );
+        assert_eq!(
+            payout_lamports(u64::MAX, ONE_X_U32),
+            Ok(u64::MAX),
+            "one times must return the stake itself"
+        );
+        assert_eq!(
+            payout_lamports(1_000, ONE_X_U32 - 1),
+            Err(MathError::InvalidMultiplier),
+            "paying out at a loss must be refused before any arithmetic"
+        );
+    }
+
     fn payouts_and_profits_match_the_shared_fixture() {
         let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
         for vector in parsed["payouts"].as_array().expect("payout vectors") {
