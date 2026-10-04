@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+Every constant that exists on both sides of the language boundary is now pinned to the shared
+fixture rather than agreeing by coincidence, because a client guard written against its own copy of
+a range only checks the program while the two copies match. The house edge bounds were the last
+such pair, after the LP decimals and before them the risk limit.
+
 The LP token decimals are pinned the same way the risk limit is: the program sets the hSOL mint
 from its own constant, the client renders balances with its own copy, they agreed at 9, and nothing
 made that a fact. Both now read the number from the fixture they already share, so changing either

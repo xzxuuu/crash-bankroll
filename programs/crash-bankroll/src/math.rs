@@ -667,6 +667,16 @@ mod shared_vector_tests {
             crate::state::LP_DECIMALS,
             "the program and the client must agree on the hSOL decimals"
         );
+        assert_eq!(
+            parsed["houseEdgeBps"]["min"].as_u64().expect("houseEdgeBps.min") as u16,
+            crate::state::HOUSE_EDGE_MIN_BPS,
+            "the client guards against its own copy of this range, so the two must agree"
+        );
+        assert_eq!(
+            parsed["houseEdgeBps"]["max"].as_u64().expect("houseEdgeBps.max") as u16,
+            crate::state::HOUSE_EDGE_MAX_BPS,
+            "the client guards against its own copy of this range, so the two must agree"
+        );
     }
 
     #[test]

@@ -362,5 +362,9 @@
     "maxNetProfitBps": 100,
     "maxPayoutRatioBpsNote": "gross payout cap is per pool, not a constant"
   },
-  "lpDecimals": 9
+  "lpDecimals": 9,
+  "houseEdgeBps": {
+    "min": 1,
+    "max": 2000
+  }
 }

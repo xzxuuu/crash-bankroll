@@ -14,7 +14,7 @@ import {
   withdrawalAmount
 } from "../src/math.js";
 import { tickProofMessage } from "../src/domain.js";
-import { LP_DECIMALS } from "../src/math.js";
+import { HOUSE_EDGE_MAX_BPS, HOUSE_EDGE_MIN_BPS, LP_DECIMALS } from "../src/math.js";
 import { MAX_NET_PROFIT_BPS } from "../src/protocol.js";
 
 interface CrashMultiplierVector {
@@ -108,6 +108,18 @@ describe("shared math vectors", () => {
       readonly lpDecimals: number;
     };
     expect(parsed.lpDecimals).toBe(LP_DECIMALS);
+  });
+
+  it("pins the house edge bounds, so the client cannot guard against the wrong range", () => {
+    // The guard added for the house edge checks the client's own copy of these two numbers. That
+    // is only a check on the program while the two copies agree, and they agreed at 1 and 2000
+    // by coincidence. Moving a bound on chain would have left the client still accepting an edge
+    // the program refuses, which is the defect the guard was added for.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly houseEdgeBps: { readonly min: number; readonly max: number };
+    };
+    expect(parsed.houseEdgeBps.min).toBe(HOUSE_EDGE_MIN_BPS);
+    expect(parsed.houseEdgeBps.max).toBe(HOUSE_EDGE_MAX_BPS);
   });
 
   it("is the fixture the on-chain program is tested against", () => {
