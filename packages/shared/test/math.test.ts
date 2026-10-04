@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  HOUSE_EDGE_MAX_BPS,
+  HOUSE_EDGE_MIN_BPS,
   MAX_MULTIPLIER,
   ONE_X,
   bytesToHex,
@@ -60,6 +62,22 @@ describe("crash math", () => {
   it("tracks the exponential curve", () => {
     expect(curveMultiplier(0)).toBeCloseTo(100, 8);
     expect(curveMultiplier(1_000)).toBeCloseTo(106.1836546545, 9);
+  });
+});
+
+describe("house edge range", () => {
+  it("refuses an edge the program would reject, rather than computing a crash point from it", () => {
+    // This used to accept anything that looked like a bps value, from 0 to 10000, while the
+    // program and the Rust maths both refuse anything outside 1 to 2000. So the client could
+    // derive and display an outcome the chain would never honour, and a player would be shown a
+    // crash point that the payout they receive does not match.
+    const digest = new Uint8Array(32).fill(0x11);
+    for (const bad of [0, HOUSE_EDGE_MAX_BPS + 1, 10_000]) {
+      expect(() => crashMultiplierFromDigest(digest, bad)).toThrow(/houseEdgeBps/);
+    }
+    for (const good of [HOUSE_EDGE_MIN_BPS, 500, HOUSE_EDGE_MAX_BPS]) {
+      expect(() => crashMultiplierFromDigest(digest, good)).not.toThrow();
+    }
   });
 });
 

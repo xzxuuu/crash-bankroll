@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The two implementations validate the house edge against the same range. It used to be checked only
+for looking like a bps value, from 0 to 10000, while the program and the Rust maths both refuse
+anything outside 1 to 2000, so the client could derive a crash point, display it to a player, and
+have the chain refuse it. An exported bound that nothing enforces is worse than no bound.
+
 A payout that cannot be represented is refused rather than wrapped, and that path is pinned by hand
 because every payout vector divides comfortably inside u64 and the fixture cannot express an error.
 Wrapping there would hand a player a small number against a large stake, which is the worst

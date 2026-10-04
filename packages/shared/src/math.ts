@@ -96,6 +96,16 @@ export function crashMultiplierFromDigest(
   assertByteLength(digest, 32, "digest");
   assertBps(houseEdgeBps, "houseEdgeBps");
   assertBps(instantCrashBps, "instantCrashBps");
+  // The house edge is not any bps value, it is the range the protocol accepts, and the program
+  // refuses anything outside it. Checking only that it is a plausible bps value let an edge of 0
+  // or 5000 through and computed a crash point from it, which the client would then show a player
+  // as the outcome and the program would refuse. The two implementations used to disagree here:
+  // the program and the Rust maths raised, this returned a number.
+  if (houseEdgeBps < HOUSE_EDGE_MIN_BPS || houseEdgeBps > HOUSE_EDGE_MAX_BPS) {
+    throw new Error(
+      `houseEdgeBps must be between ${HOUSE_EDGE_MIN_BPS} and ${HOUSE_EDGE_MAX_BPS}`
+    );
+  }
 
   if (!Number.isSafeInteger(maxMultiplier) || maxMultiplier < ONE_X) {
     throw new Error("maxMultiplier must be an integer of at least 100");
