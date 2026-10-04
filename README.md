@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+Every range the client checks a value reported by the pool against now comes from the shared
+fixture rather than a number the client restated: the house edge, the payout ratio, the unbonding
+window and the LP decimals. Two of them were wrong, one was correct but unbound, and the sweep that
+found them is a single mechanical step rather than a judgement call.
+
 The pool's payout ratio range is pinned the same way, and the client had it wrong. It accepted any
 ratio up to 10000 while the program stops at 5000, so a ratio the chain would refuse was taken at
 face value and used to size the gross payout cap, which makes a bet the program rejects read as

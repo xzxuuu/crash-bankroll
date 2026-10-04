@@ -157,3 +157,9 @@ export type ServerMessage =
   | BankrollMessage
   | PongMessage
   | ErrorMessage;
+
+// The range an unbonding period may be set to, exported for the same reason as the payout ratio
+// bounds: the client validates a value reported by the pool against its own copy, and those
+// copies are only a check on the program while they agree.
+export const MIN_UNBONDING_SECONDS = 1;
+export const MAX_UNBONDING_SECONDS = 2_592_000;

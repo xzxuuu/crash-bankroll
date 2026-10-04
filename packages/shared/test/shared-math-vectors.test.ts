@@ -15,7 +15,12 @@ import {
 } from "../src/math.js";
 import { tickProofMessage } from "../src/domain.js";
 import { HOUSE_EDGE_MAX_BPS, HOUSE_EDGE_MIN_BPS, LP_DECIMALS } from "../src/math.js";
-import { MAX_MAX_PAYOUT_RATIO_BPS, MIN_MAX_PAYOUT_RATIO_BPS } from "../src/protocol.js";
+import {
+  MAX_MAX_PAYOUT_RATIO_BPS,
+  MAX_UNBONDING_SECONDS,
+  MIN_MAX_PAYOUT_RATIO_BPS,
+  MIN_UNBONDING_SECONDS
+} from "../src/protocol.js";
 import { MAX_NET_PROFIT_BPS } from "../src/protocol.js";
 
 interface CrashMultiplierVector {
@@ -132,6 +137,18 @@ describe("shared math vectors", () => {
     };
     expect(parsed.payoutRatioBps.min).toBe(MIN_MAX_PAYOUT_RATIO_BPS);
     expect(parsed.payoutRatioBps.max).toBe(MAX_MAX_PAYOUT_RATIO_BPS);
+  });
+
+  it("pins the unbonding range the client validates a reported period against", () => {
+    // Correct today and unbound, which is the state most likely to stop being correct. The client
+    // wrote the floor as greater than zero rather than as the program's one second; the same for
+    // whole seconds, but nothing ties them and moving the program's ceiling would leave the
+    // client accepting a period the chain will not honour.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly unbondingSeconds: { readonly min: number; readonly max: number };
+    };
+    expect(parsed.unbondingSeconds.min).toBe(MIN_UNBONDING_SECONDS);
+    expect(parsed.unbondingSeconds.max).toBe(MAX_UNBONDING_SECONDS);
   });
 
   it("caps a single bet's profit the same way the program does, floor and all", () => {

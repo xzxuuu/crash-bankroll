@@ -724,6 +724,16 @@ mod shared_vector_tests {
             crate::state::MAX_MAX_PAYOUT_RATIO_BPS,
             "the client accepts ratios against its own copy of this ceiling"
         );
+        assert_eq!(
+            parsed["unbondingSeconds"]["min"].as_u64().expect("unbondingSeconds.min") as i64,
+            crate::state::MIN_UNBONDING_SECONDS,
+            "the client validates a reported unbonding period against its own copy of this floor"
+        );
+        assert_eq!(
+            parsed["unbondingSeconds"]["max"].as_u64().expect("unbondingSeconds.max") as i64,
+            crate::state::MAX_UNBONDING_SECONDS,
+            "the client validates a reported unbonding period against its own copy of this ceiling"
+        );
     }
 
     #[test]
