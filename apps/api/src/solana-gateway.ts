@@ -99,7 +99,12 @@ export class SolanaGatewayTransactionError extends Error {
   public readonly signature: string;
 
   public constructor(signature: string, cause: unknown) {
-    super(`Solana transaction ${signature} failed on chain`, { cause });
+    // The cause goes in the message as well as on the property, because this is the error an
+    // operator meets when a transaction actually fails, and "failed on chain" on its own answers
+    // nothing: the signature identifies the transaction for someone with an explorer, but the
+    // reason is what tells them what to do about it. The sibling error in this file already
+    // unwraps its cause, and the one that did not was the one that cost hours to read.
+    super(`Solana transaction ${signature} failed on chain: ${describeCause(cause)}`, { cause });
     this.name = "SolanaGatewayTransactionError";
     this.signature = signature;
   }

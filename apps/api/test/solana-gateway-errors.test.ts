@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { AmbiguousConfirmationError, describeCause } from "../src/solana-gateway.js";
+import {
+  AmbiguousConfirmationError,
+  SolanaGatewayMethodError,
+  SolanaGatewayTransactionError,
+  describeCause
+} from "../src/solana-gateway.js";
 
 // What an operator reads when a write fails ambiguously. The property that matters is that the
 // real reason survives to the surface: the runtime wraps the cause, and a message that stops at
@@ -56,5 +61,37 @@ describe("AmbiguousConfirmationError", () => {
     // and the real error is still reachable programmatically, not only as text
     expect(error.cause).toBe(cause);
     expect(error.name).toBe("AmbiguousConfirmationError");
+  });
+});
+
+describe("SolanaGatewayTransactionError", () => {
+  it("names the reason, not just the signature", () => {
+    // A signature identifies the transaction for someone with an explorer. The reason is what
+    // says what to do next, and this error is the one an operator meets when a write actually
+    // fails, so leaving it out of the message made it the most expensive text in the file.
+    const cause = new Error("Transaction simulation failed", {
+      cause: new Error("Transfer: insufficient lamports, need 100000000000")
+    });
+    const error = new SolanaGatewayTransactionError("5abc", cause);
+    expect(error.signature).toBe("5abc");
+    expect(error.message).toContain("5abc");
+    expect(error.message).toContain("insufficient lamports");
+    // still reachable as a property, not only as text
+    expect(error.cause).toBe(cause);
+    expect(error.name).toBe("SolanaGatewayTransactionError");
+  });
+
+  it("does not throw on a cause it cannot describe", () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => new SolanaGatewayTransactionError("5abc", cyclic)).not.toThrow();
+  });
+});
+
+describe("SolanaGatewayMethodError", () => {
+  it("names the method that is unavailable", () => {
+    const error = new SolanaGatewayMethodError("cashOut");
+    expect(error.message).toContain("cashOut");
+    expect(error.name).toBe("SolanaGatewayMethodError");
   });
 });
