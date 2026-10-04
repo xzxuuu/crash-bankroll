@@ -122,6 +122,36 @@ describe("shared math vectors", () => {
     expect(parsed.houseEdgeBps.max).toBe(HOUSE_EDGE_MAX_BPS);
   });
 
+  it("caps a single bet's profit the same way the program does, floor and all", () => {
+    // The client mirrors the cap with an exact comparison and the program uses a floor, which
+    // agree for whole lamports but only by coincidence. Totals whose share of the stake is not
+    // a whole number are where a change to either side would show, and the floor is the part
+    // that is easy to lose: it silently permits one lamport more than the exact value.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly riskLimits: {
+        readonly maxNetProfitBps: number;
+        readonly maxNetProfitCases: readonly {
+          readonly totalSolStaked: string;
+          readonly maxNetProfitBps: number;
+          readonly maxNetProfit: string;
+        }[];
+      };
+    };
+    const cases = parsed.riskLimits.maxNetProfitCases;
+    expect(cases.length).toBeGreaterThan(0);
+    for (const vector of cases) {
+      const total = BigInt(vector.totalSolStaked);
+      const cap = BigInt(vector.maxNetProfit);
+      // the program's answer
+      expect(cap).toBe((total * BigInt(vector.maxNetProfitBps)) / 10_000n);
+      // and the client's own comparison, which must refuse the same profit
+      const clientAllows = (profit: bigint): boolean =>
+        profit <= 0n || profit * 10_000n <= total * BigInt(vector.maxNetProfitBps);
+      expect(clientAllows(cap)).toBe(true);
+      expect(clientAllows(cap + 1n)).toBe(false);
+    }
+  });
+
   it("is the fixture the on-chain program is tested against", () => {
     expect(vectors.version).toBe(1);
     expect(vectors.crashMultipliers.length).toBeGreaterThan(0);

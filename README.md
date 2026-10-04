@@ -76,6 +76,12 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The single bet profit cap is pinned as a formula, not only as a constant. The program floors it and
+the client checks it with an exact comparison, which agree for whole lamports only as long as the
+floor is there. Removing it permits one lamport too much on every bet and says nothing. The vectors
+are deliberately totals whose share of the stake is not a whole number, because those are the only
+inputs where a floor and a rounded value differ.
+
 Every constant that exists on both sides of the language boundary is now pinned to the shared
 fixture rather than agreeing by coincidence, because a client guard written against its own copy of
 a range only checks the program while the two copies match. The house edge bounds were the last

@@ -585,9 +585,9 @@ mod shared_vector_tests {
     use serde_json::Value;
 
     use super::{
-        crash_multiplier_from_digest, hmac_outcome_digest, mint_amount_for_deposit,
-        outcome_message, payout_lamports, profit_lamports, tick_multiplier_upper_bound,
-        tick_proof_message, withdrawal_amount, MathError, ONE_X_U32,
+        crash_multiplier_from_digest, hmac_outcome_digest, max_profit_for_ratio,
+        mint_amount_for_deposit, outcome_message, payout_lamports, profit_lamports,
+        tick_multiplier_upper_bound, tick_proof_message, withdrawal_amount, MathError, ONE_X_U32,
     };
 
     const VECTORS: &str = include_str!("../../../packages/shared/test-vectors/math-vectors.json");
@@ -656,6 +656,39 @@ mod shared_vector_tests {
     }
 
     #[test]
+    fn the_single_bet_profit_cap_floors_exactly_as_the_client_mirrors() {
+        // The client checks the cap with an exact comparison while the program floors it. They
+        // agree for whole lamports, but only as long as the floor is there. Dropping it would let
+        // a bet through that exceeds the cap by up to one lamport, on every bet, silently.
+        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
+        let cases = parsed["riskLimits"]["maxNetProfitCases"]
+            .as_array()
+            .expect("maxNetProfitCases");
+        assert!(
+            !cases.is_empty(),
+            "the cap needs at least one boundary case"
+        );
+        for vector in cases {
+            let total: u64 = vector["totalSolStaked"]
+                .as_str()
+                .expect("totalSolStaked")
+                .parse()
+                .expect("total parses");
+            let bps: u16 = vector["maxNetProfitBps"].as_u64().expect("maxNetProfitBps") as u16;
+            let expected: u64 = vector["maxNetProfit"]
+                .as_str()
+                .expect("maxNetProfit")
+                .parse()
+                .expect("maxNetProfit parses");
+            assert_eq!(
+                max_profit_for_ratio(total, bps),
+                Ok(expected),
+                "cap for {total} at {bps} bps"
+            );
+        }
+    }
+
+    #[test]
     fn lp_decimals_match_the_shared_fixture() {
         // The program sets the hSOL mint decimals from this constant and the client renders
         // balances with its own copy. They agreed at 9 and nothing made that a fact, so a change
@@ -668,12 +701,16 @@ mod shared_vector_tests {
             "the program and the client must agree on the hSOL decimals"
         );
         assert_eq!(
-            parsed["houseEdgeBps"]["min"].as_u64().expect("houseEdgeBps.min") as u16,
+            parsed["houseEdgeBps"]["min"]
+                .as_u64()
+                .expect("houseEdgeBps.min") as u16,
             crate::state::HOUSE_EDGE_MIN_BPS,
             "the client guards against its own copy of this range, so the two must agree"
         );
         assert_eq!(
-            parsed["houseEdgeBps"]["max"].as_u64().expect("houseEdgeBps.max") as u16,
+            parsed["houseEdgeBps"]["max"]
+                .as_u64()
+                .expect("houseEdgeBps.max") as u16,
             crate::state::HOUSE_EDGE_MAX_BPS,
             "the client guards against its own copy of this range, so the two must agree"
         );

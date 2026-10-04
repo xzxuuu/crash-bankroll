@@ -360,7 +360,44 @@
   ],
   "riskLimits": {
     "maxNetProfitBps": 100,
-    "maxPayoutRatioBpsNote": "gross payout cap is per pool, not a constant"
+    "maxPayoutRatioBpsNote": "gross payout cap is per pool, not a constant",
+    "maxNetProfitCases": [
+      {
+        "totalSolStaked": "999",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "9"
+      },
+      {
+        "totalSolStaked": "10001",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "100"
+      },
+      {
+        "totalSolStaked": "333333",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "3333"
+      },
+      {
+        "totalSolStaked": "101",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "1"
+      },
+      {
+        "totalSolStaked": "7",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "0"
+      },
+      {
+        "totalSolStaked": "1000000",
+        "maxNetProfitBps": 100,
+        "maxNetProfit": "10000"
+      },
+      {
+        "totalSolStaked": "123456",
+        "maxNetProfitBps": 200,
+        "maxNetProfit": "2469"
+      }
+    ]
   },
   "lpDecimals": 9,
   "houseEdgeBps": {
