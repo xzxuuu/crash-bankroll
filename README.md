@@ -76,6 +76,12 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+`npm run check` also reads vitest's per-file numbers and fails when a file reports success without
+executing a single assertion, so an aggregate pass cannot hide a file that tested nothing. The four
+projects that are legitimately all-skipped without a cluster they are not connected to are named in
+the script, because a file silently executing nothing has been indistinguishable from one that was
+not told to run.
+
 A devnet run in which every test skipped is a failure, not a pass. vitest exits zero when
 nothing ran, and that is the one outcome this harness must never report as success: a
 duplicated key in the state file put a two line address into the environment, every test

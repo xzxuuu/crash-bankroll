@@ -35,7 +35,7 @@ describe("configuration parsing", () => {
       "RELAYER_KEYPAIR_PATH"
     ]) {
       const without = { ...anchorConfig(), [field]: undefined };
-      expect(() => loadConfig(without as Record<string, unknown>), `${field} should be required`).toThrow(
+      expect(() => loadConfig(without as NodeJS.ProcessEnv), `${field} should be required`).toThrow(
         /is required in anchor mode/
       );
     }
@@ -47,7 +47,7 @@ describe("configuration parsing", () => {
     // first version of this test and the code was right: demanding it would have made an inline
     // IDL unusable on its own, for no gain.
     const fromIdl = { ...anchorConfig(), SOLANA_PROGRAM_ID: undefined };
-    expect(() => loadConfig(fromIdl as Record<string, unknown>)).not.toThrow();
+    expect(() => loadConfig(fromIdl as NodeJS.ProcessEnv)).not.toThrow();
   });
 
   it("always has an IDL path, because the committed IDL is the default", () => {
