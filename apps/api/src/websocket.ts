@@ -51,7 +51,13 @@ export class WebSocketHub {
       });
     });
     socket.on("close", () => this.remove(socket));
-    socket.on("error", () => this.remove(socket));
+    socket.on("error", (error: unknown) => {
+      // An error is not a close. It means the connection broke in a way the socket reports
+      // separately, and dropping the client silently makes it look like they navigated away.
+      // The message says nothing about a client, so this is the only place it would show up.
+      this.logger.warn({ error: safeError(error) }, "WebSocket connection errored; dropping it");
+      this.remove(socket);
+    });
     this.sendHello(socket).catch((error: unknown) => {
       this.logger.warn({ error: safeError(error) }, "WebSocket hello failed");
       this.sendError(socket, "HELLO_FAILED", "Welcome message could not be created");

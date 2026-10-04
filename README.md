@@ -121,6 +121,11 @@ instead. That limit is the only thing between a client and the engine's memory, 
 are not what a socket costs: three byte characters are one UTF-16 unit each, so counting them
 let a client send three times the intended load in any language that is not Latin.
 
+A socket that errors is logged; a socket that closes is not. An error is reported separately from
+a close, so treating the two alike means a client whose connection broke looks as though they
+navigated away, which is the sort of thing nobody can then reproduce. An ordinary disconnect stays
+quiet, so the one error that mattered is not drowned.
+
 The engine's pause check fails open, deliberately, because the program refuses to commit a round
 on a paused pool, so an unreadable pause state costs a rejected transaction rather than a round
 played while paused. It says so when it does, because a paused pool that cannot be read looks
