@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  MAX_MAX_PAYOUT_RATIO_BPS,
+  MIN_MAX_PAYOUT_RATIO_BPS
+} from "@crash/shared";
 import { isTickTransitionValid, parseServerMessage } from "@/lib/socket-messages";
 
 const validRound = {
@@ -52,6 +56,28 @@ describe("socket message validation", () => {
   it("carries the payout ratio cap when the server provides it", () => {
     const withCap = parseServerMessage({ type: "bankroll", bankroll: { ...validBankroll, maxPayoutRatioBps: 100 } });
     expect(withCap?.type === "bankroll" ? withCap.bankroll.maxPayoutRatioBps : undefined).toBe(100);
+
+    // The program stops at 5000 and this used to accept up to 10000, so a ratio it would refuse
+    // was taken at face value and used to compute the gross payout cap. A bet the chain rejects
+    // then reads as acceptable in the form, which is worse than showing no cap at all.
+    for (const refused of [MAX_MAX_PAYOUT_RATIO_BPS + 1, 6_000, 10_000]) {
+      const rejected = parseServerMessage({
+        type: "bankroll",
+        bankroll: { ...validBankroll, maxPayoutRatioBps: refused }
+      });
+      expect(
+        rejected?.type === "bankroll" ? rejected.bankroll.maxPayoutRatioBps : "missing"
+      ).toBeUndefined();
+    }
+    for (const accepted of [MIN_MAX_PAYOUT_RATIO_BPS, MAX_MAX_PAYOUT_RATIO_BPS]) {
+      const kept = parseServerMessage({
+        type: "bankroll",
+        bankroll: { ...validBankroll, maxPayoutRatioBps: accepted }
+      });
+      expect(
+        kept?.type === "bankroll" ? kept.bankroll.maxPayoutRatioBps : "missing"
+      ).toBe(accepted);
+    }
     const withoutCap = parseServerMessage({ type: "bankroll", bankroll: validBankroll });
     expect(withoutCap?.type === "bankroll" ? withoutCap.bankroll.maxPayoutRatioBps : "missing").toBeUndefined();
     const invalid = parseServerMessage({ type: "bankroll", bankroll: { ...validBankroll, maxPayoutRatioBps: 0 } });

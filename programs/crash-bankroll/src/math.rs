@@ -714,6 +714,16 @@ mod shared_vector_tests {
             crate::state::HOUSE_EDGE_MAX_BPS,
             "the client guards against its own copy of this range, so the two must agree"
         );
+        assert_eq!(
+            parsed["payoutRatioBps"]["min"].as_u64().expect("payoutRatioBps.min") as u16,
+            crate::state::MIN_MAX_PAYOUT_RATIO_BPS,
+            "the client accepts ratios against its own copy of this floor"
+        );
+        assert_eq!(
+            parsed["payoutRatioBps"]["max"].as_u64().expect("payoutRatioBps.max") as u16,
+            crate::state::MAX_MAX_PAYOUT_RATIO_BPS,
+            "the client accepts ratios against its own copy of this ceiling"
+        );
     }
 
     #[test]

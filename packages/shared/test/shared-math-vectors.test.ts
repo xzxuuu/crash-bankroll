@@ -15,6 +15,7 @@ import {
 } from "../src/math.js";
 import { tickProofMessage } from "../src/domain.js";
 import { HOUSE_EDGE_MAX_BPS, HOUSE_EDGE_MIN_BPS, LP_DECIMALS } from "../src/math.js";
+import { MAX_MAX_PAYOUT_RATIO_BPS, MIN_MAX_PAYOUT_RATIO_BPS } from "../src/protocol.js";
 import { MAX_NET_PROFIT_BPS } from "../src/protocol.js";
 
 interface CrashMultiplierVector {
@@ -120,6 +121,17 @@ describe("shared math vectors", () => {
     };
     expect(parsed.houseEdgeBps.min).toBe(HOUSE_EDGE_MIN_BPS);
     expect(parsed.houseEdgeBps.max).toBe(HOUSE_EDGE_MAX_BPS);
+  });
+
+  it("pins the payout ratio range the client accepts a reported ratio against", () => {
+    // Same reasoning as the house edge bounds: the client validates a ratio reported by the pool
+    // against its own copy, so the two have to come from the same place. These were only ever in
+    // state.rs, and the client checked them against the number ten thousand for no stated reason.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly payoutRatioBps: { readonly min: number; readonly max: number };
+    };
+    expect(parsed.payoutRatioBps.min).toBe(MIN_MAX_PAYOUT_RATIO_BPS);
+    expect(parsed.payoutRatioBps.max).toBe(MAX_MAX_PAYOUT_RATIO_BPS);
   });
 
   it("caps a single bet's profit the same way the program does, floor and all", () => {

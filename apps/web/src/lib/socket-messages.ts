@@ -1,4 +1,6 @@
 import {
+  MAX_MAX_PAYOUT_RATIO_BPS,
+  MIN_MAX_PAYOUT_RATIO_BPS,
   MAX_MULTIPLIER,
   payoutLamports,
   type BankrollState,
@@ -198,8 +200,8 @@ function bankrollValue(value: unknown): BankrollState | null {
   const maxPayoutRatioBps =
     typeof rawMaxPayoutRatioBps === "number" &&
     Number.isSafeInteger(rawMaxPayoutRatioBps) &&
-    rawMaxPayoutRatioBps > 0 &&
-    rawMaxPayoutRatioBps <= 10_000
+    rawMaxPayoutRatioBps >= MIN_MAX_PAYOUT_RATIO_BPS &&
+    rawMaxPayoutRatioBps <= MAX_MAX_PAYOUT_RATIO_BPS
       ? rawMaxPayoutRatioBps
       : undefined;
   const rawUnbondingSeconds = source.unbondingSeconds;

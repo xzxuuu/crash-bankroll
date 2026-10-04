@@ -76,6 +76,12 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The pool's payout ratio range is pinned the same way, and the client had it wrong. It accepted any
+ratio up to 10000 while the program stops at 5000, so a ratio the chain would refuse was taken at
+face value and used to size the gross payout cap, which makes a bet the program rejects read as
+acceptable in the form. That is worse than showing no cap at all, because the player is then told
+their bet fits.
+
 The single bet profit cap is pinned as a formula, not only as a constant. The program floors it and
 the client checks it with an exact comparison, which agree for whole lamports only as long as the
 floor is there. Removing it permits one lamport too much on every bet and says nothing. The vectors

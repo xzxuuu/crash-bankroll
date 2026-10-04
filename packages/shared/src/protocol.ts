@@ -41,6 +41,13 @@ export interface TickState {
  */
 export const MAX_NET_PROFIT_BPS = 100;
 
+// The range the authority may set the pool's payout ratio to. Exported because the client
+// validates a ratio reported by the pool against them, and a range checked against the wrong
+// numbers is not a check: this used to accept anything up to 10000 while the program stops at
+// 5000, so a ratio the program would refuse was accepted and used to compute a payout cap.
+export const MIN_MAX_PAYOUT_RATIO_BPS = 1;
+export const MAX_MAX_PAYOUT_RATIO_BPS = 5_000;
+
 export interface BankrollState {
   readonly totalSolStaked: bigint;
   readonly lpSupply: bigint;
