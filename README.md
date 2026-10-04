@@ -99,6 +99,23 @@ Recovery can be checked without touching anything: `devnet-close-program.sh --pe
 how much code a program is holding and whether its shrink has landed, so a rerun after a long wait
 for an epoch boundary can see the state without uploading an empty program a second time.
 
+**Reclaiming rent from a deployed program does not work, and that is a measured result rather
+than an untested assumption.** A 702141 byte ProgramData account was upgraded twice on a throwaway
+program, once to a 952 byte program and once to a 301056 byte one. Both transactions returned
+`err: None` with `confirmationStatus: finalized`, and the account stayed at 702141 bytes holding
+3.567527 SOL, checked at 30 second intervals for four minutes and then three more. The loader
+does not shrink a ProgramData account when the replacement is smaller, so the first step of the
+recovery cannot happen and none of the steps after it can either.
+
+An earlier 101KB program appeared to shrink and returned 0.514 SOL, which is what made this look
+possible, and it has not been reproduced. The 101KB case is the one result here that could not be
+repeated, and the generalisation from it was wrong: the ejection was reported as verified when it
+had worked once on the smallest case tried.
+
+So the rent in a deployed program is, in practice, stranded until the program is closed by someone
+with the upgrade authority and a working recovery path, and there is not one. Roughly 10.7 SOL is
+sitting in three such accounts on devnet.
+
 Reclaiming the rent from a deployed program is possible but strictly ordered, so
 `devnet-close-program.sh` prints the plan and does nothing unless told `--confirm`: empty the
 code, close the ProgramData account, which is only legal once empty, then close the Program
