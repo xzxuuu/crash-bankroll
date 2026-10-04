@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The shared math vectors include cases where the share maths has to round down, because every
+other case divided exactly. The floor is what leaves a remainder behind when someone withdraws, and
+that remainder is real: it is the dust the on chain audit finds and classifies. Rounding up instead
+fails both the deposit and the payout property tests in Rust and the matching ones in TypeScript.
+
 `npm run check` also reads vitest's per-file numbers and fails when a file reports success without
 executing a single assertion, so an aggregate pass cannot hide a file that tested nothing. The four
 projects that are legitimately all-skipped without a cluster they are not connected to are named in

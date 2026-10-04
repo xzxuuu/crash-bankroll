@@ -148,6 +148,12 @@
       "bankrollLamports": "1000000000",
       "lpSupply": "999999999",
       "mintAmount": "999999999000000"
+    },
+    {
+      "depositLamports": "3",
+      "bankrollLamports": "10",
+      "lpSupply": "7",
+      "mintAmount": "2"
     }
   ],
   "withdrawals": [
@@ -180,6 +186,12 @@
       "bankrollLamports": "1000000000",
       "lpSupply": "999999999",
       "withdrawalAmount": "1000000000"
+    },
+    {
+      "lpLamports": "3",
+      "bankrollLamports": "10",
+      "lpSupply": "7",
+      "withdrawalAmount": "4"
     }
   ],
   "outcomeMessages": [
