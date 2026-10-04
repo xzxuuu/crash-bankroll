@@ -76,6 +76,12 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The LP token decimals are pinned the same way the risk limit is: the program sets the hSOL mint
+from its own constant, the client renders balances with its own copy, they agreed at 9, and nothing
+made that a fact. Both now read the number from the fixture they already share, so changing either
+side has to change the other or fail a test. The client constant is also exported from the package
+index now, because a constant nothing outside can read is a constant nothing can check.
+
 The two implementations validate the house edge against the same range. It used to be checked only
 for looking like a bps value, from 0 to 10000, while the program and the Rust maths both refuse
 anything outside 1 to 2000, so the client could derive a crash point, display it to a player, and

@@ -655,6 +655,21 @@ mod shared_vector_tests {
         );
     }
 
+    #[test]
+    fn lp_decimals_match_the_shared_fixture() {
+        // The program sets the hSOL mint decimals from this constant and the client renders
+        // balances with its own copy. They agreed at 9 and nothing made that a fact, so a change
+        // on either side would have left the client rendering a balance a thousand times out with
+        // no test objecting. Both now read it from the fixture they already share.
+        let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
+        assert_eq!(
+            parsed["lpDecimals"].as_u64().expect("lpDecimals") as u8,
+            crate::state::LP_DECIMALS,
+            "the program and the client must agree on the hSOL decimals"
+        );
+    }
+
+    #[test]
     fn payouts_and_profits_match_the_shared_fixture() {
         let parsed: Value = serde_json::from_str(VECTORS).expect("shared math vectors parse");
         for vector in parsed["payouts"].as_array().expect("payout vectors") {

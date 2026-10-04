@@ -14,6 +14,7 @@ import {
   withdrawalAmount
 } from "../src/math.js";
 import { tickProofMessage } from "../src/domain.js";
+import { LP_DECIMALS } from "../src/math.js";
 import { MAX_NET_PROFIT_BPS } from "../src/protocol.js";
 
 interface CrashMultiplierVector {
@@ -96,6 +97,17 @@ describe("shared math vectors", () => {
       readonly riskLimits: { readonly maxNetProfitBps: number };
     };
     expect(parsed.riskLimits.maxNetProfitBps).toBe(MAX_NET_PROFIT_BPS);
+  });
+
+  it("pins the LP decimals the client mirrors, in the same way as the risk limit", () => {
+    // The program sets the hSOL mint decimals and the client renders balances with its own copy.
+    // They agreed at 9 and nothing made that a fact, so a change on either side would have left
+    // the client rendering a balance a thousand times out and no test would have said so. Same
+    // reasoning as the risk limit above, and for the same reason: two copies of a constant drift.
+    const parsed = JSON.parse(readFileSync(vectorsPath, "utf8")) as MathVectors & {
+      readonly lpDecimals: number;
+    };
+    expect(parsed.lpDecimals).toBe(LP_DECIMALS);
   });
 
   it("is the fixture the on-chain program is tested against", () => {

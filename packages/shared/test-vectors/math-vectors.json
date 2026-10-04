@@ -361,5 +361,6 @@
   "riskLimits": {
     "maxNetProfitBps": 100,
     "maxPayoutRatioBpsNote": "gross payout cap is per pool, not a constant"
-  }
+  },
+  "lpDecimals": 9
 }
