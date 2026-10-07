@@ -76,6 +76,12 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+The mock gateway refuses to start a round on a paused pool, because the program does. It did not,
+and that is the whole risk of a mock: a rule it fails to enforce appears to hold in development and
+in most of the suite, and then fails on a cluster. The reasoning for guarding it was already
+written next to the commit instruction and had only been applied there, which is how the gap was
+easy to miss rather than obvious.
+
 Every range the client checks a value reported by the pool against now comes from the shared
 fixture rather than a number the client restated: the house edge, the payout ratio, the unbonding
 window and the LP decimals. Two of them were wrong, one was correct but unbound, and the sweep that

@@ -161,6 +161,14 @@ export class MockGateway implements ChainGateway {
   }
 
   public async startRound(input: ChainRoundStart): Promise<ChainConfirmation> {
+    // The program refuses to start a round while the pool is paused, and this mock let it through.
+    // The pause deferral is the behaviour most likely to be wrong at exactly the moment it starts a
+    // round, so a mock that allows it there hides the fault in development and lets it reach a
+    // cluster. commitSeed has always guarded this, which is why the gap was easy to miss: the
+    // reasoning was written down once and then applied to only one of the two instructions.
+    if (this.paused) {
+      throw new Error("Pool is paused");
+    }
     assertBytes(input.clientSeed, "clientSeed");
     const commitments = this.commitments.get(input.roundId);
     if (commitments === undefined || !equalBytes(commitments.clientSeed, input.clientSeed)) {
