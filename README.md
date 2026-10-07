@@ -76,6 +76,14 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+**What mock mode does not prove.** No gateway implements the bet instruction: the engine reads
+placed bets as chain events and never submits one, which is correct, since players place their own.
+The mock synthesises those events to stand in for players, so it models none of the rules
+`place_bet` enforces, the pause check, the cap on a single bet's profit, the ratio widening limit,
+or the profit reserve. A green mock suite therefore says nothing about any of them. Those rules are
+covered by the chain suite against a real validator and by the client before it signs, and by
+nothing else, which is worth stating plainly so a green run is not read as more than it is.
+
 The mock gateway refuses to start a round on a paused pool, because the program does. It did not,
 and that is the whole risk of a mock: a rule it fails to enforce appears to hold in development and
 in most of the suite, and then fails on a cluster. The reasoning for guarding it was already
