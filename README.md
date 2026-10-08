@@ -76,6 +76,11 @@ fresh one, and the suite came out reliably 11 of 11 or 4 of 11 with nothing in b
 RoundAlreadyActive and rounds already in flight. It now reports how far the pool has been used and
 the runner refuses anything above zero, with ALLOW_DIRTY_POOL to override.
 
+`npm run check` gates everything, and it has now caught two defects in this repository's own recent
+work: a commit whose Rust assertions went in unformatted, and a commit whose test passed at runtime
+while never typechecking. Both were green in the suites they belonged to, and both were only visible
+because the gate runs fmt and typecheck before the tests rather than after.
+
 **What mock mode does not prove.** No gateway implements the bet instruction: the engine reads
 placed bets as chain events and never submits one, which is correct, since players place their own.
 The mock synthesises those events to stand in for players, so it models none of the rules

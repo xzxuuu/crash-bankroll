@@ -7,17 +7,16 @@ import { MockGateway } from "../src/mock-gateway.js";
 // instructions that refuse to touch a paused pool, because the program guards both and guarding one
 // of them is what hid the gap in the other.
 const seedAndCommit = async (gateway: MockGateway): Promise<number> => {
-  const serverSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
   const clientSeed = Uint8Array.from({ length: 32 }, (_, index) => index + 2);
   const { seedCommitment } = await import("@crash/shared");
   const clientCommitment = await seedCommitment(clientSeed);
-  const serverCommitment = await seedCommitment(serverSeed);
+  const serverCommitment = await seedCommitment(Uint8Array.from({ length: 32 }, (_, index) => index + 1));
   await gateway.commitSeed({
     roundId: 1,
-    serverSeed,
     commitment: serverCommitment,
     clientSeed,
     clientCommitment,
+    crashMultiplier: 200,
     houseEdgeBps: 500
   });
   return 1;
@@ -29,10 +28,10 @@ describe("mock gateway and a paused pool", () => {
     await expect(
       gateway.commitSeed({
         roundId: 1,
-        serverSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 1),
         commitment: new Uint8Array(32),
         clientSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 2),
         clientCommitment: new Uint8Array(32),
+        crashMultiplier: 200,
         houseEdgeBps: 500
       })
     ).rejects.toThrow(/paused/i);
@@ -46,7 +45,12 @@ describe("mock gateway and a paused pool", () => {
     const roundId = await seedAndCommit(gateway);
     gateway.setPaused(true);
     await expect(
-      gateway.startRound({ roundId, clientSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 2) })
+      gateway.startRound({
+        roundId,
+        clientSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 2),
+        startAt: 1_000,
+        crashAt: 2_000
+      })
     ).rejects.toThrow(/paused/i);
   });
 
@@ -55,7 +59,12 @@ describe("mock gateway and a paused pool", () => {
     const gateway = new MockGateway();
     const roundId = await seedAndCommit(gateway);
     await expect(
-      gateway.startRound({ roundId, clientSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 2) })
+      gateway.startRound({
+        roundId,
+        clientSeed: Uint8Array.from({ length: 32 }, (_, index) => index + 2),
+        startAt: 1_000,
+        crashAt: 2_000
+      })
     ).resolves.toBeDefined();
   });
 });
